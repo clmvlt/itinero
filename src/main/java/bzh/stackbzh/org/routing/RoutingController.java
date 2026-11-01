@@ -67,6 +67,9 @@ public class RoutingController {
             @ApiResponse(responseCode = "200", description = "Itineraire calcule"),
             @ApiResponse(responseCode = "400", description = "Corps invalide : ni (`from`+`to`) ni `points` (>= 2) fournis, "
                     + "ou coordonnees invalides", content = @Content),
+            @ApiResponse(responseCode = "422", description = "Un point est hors du reseau routier (en mer, hors zone "
+                    + "couverte), ou deux points ne sont relies par aucune route : la reponse le designe",
+                    content = @Content),
             @ApiResponse(responseCode = "503", description = "Moteur de routing indisponible (graphe non charge)", content = @Content)
     })
     public RouteResponse route(@Valid @RequestBody RouteRequest request) {
@@ -91,6 +94,9 @@ public class RoutingController {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Matrice calculee"),
             @ApiResponse(responseCode = "400", description = "Liste de points vide ou invalide", content = @Content),
+            @ApiResponse(responseCode = "422", description = "Un point est hors du reseau routier (en mer, hors zone "
+                    + "couverte), ou deux points ne sont relies par aucune route : la reponse le designe",
+                    content = @Content),
             @ApiResponse(responseCode = "503", description = "Moteur de routing indisponible", content = @Content)
     })
     public MatrixResponse matrix(@Valid @RequestBody MatrixRequest request) {

@@ -34,6 +34,14 @@ public class ApiExceptionHandler {
         return pd;
     }
 
+    /** Requete bien formee mais sans solution (point en mer...) : le service va bien, pas de notification. */
+    @ExceptionHandler(RoutingEngine.NoRouteException.class)
+    public ProblemDetail handleNoRoute(RoutingEngine.NoRouteException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
+        pd.setTitle("Aucun itineraire");
+        return pd;
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, HttpMessageNotReadableException.class})
     public ProblemDetail handleBadRequest(Exception ex) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());

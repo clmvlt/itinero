@@ -204,6 +204,6 @@ qui n'est **pas versionné**. Options : `--no-build`, `--with-tests`, `--no-rest
 - Le chargement lourd (graphe, index) est **asynchrone** : le serveur répond tout de suite
   et publie son avancement dans `/status`.
 - Erreurs au format RFC 7807 (`application/problem+json`) : indisponibilité → 503,
-  validation → 400.
+  validation → 400, point sans route (en mer...) → 422.
 
 Détails complets d'architecture et pièges connus : voir [`CLAUDE.md`](CLAUDE.md).

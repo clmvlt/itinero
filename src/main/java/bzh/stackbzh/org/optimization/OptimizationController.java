@@ -161,6 +161,8 @@ public class OptimizationController {
                     + "invalide (`timeWindowStart` > `timeWindowEnd`), `maxWaitingSeconds` negatif ou "
                     + "`maxSolvingSeconds` < 1",
                     content = @Content),
+            @ApiResponse(responseCode = "422", description = "Deux points rattaches au reseau routier ne sont relies par "
+                    + "aucune route (ex : ile sans liaison) : la reponse le designe", content = @Content),
             @ApiResponse(responseCode = "503", description = "Routing indisponible (matrice non calculable)", content = @Content)
     })
     public OptimizeResponse optimize(@Valid @RequestBody OptimizeRequest request) {
@@ -261,6 +263,8 @@ public class OptimizationController {
                     + "mission sans `pickup` ni `delivery`, identifiant de point duplique (requete avec missions), "
                     + "coordonnee manquante, fenetre horaire invalide (`timeWindowStart` > `timeWindowEnd`), "
                     + "`maxWaitingSeconds` negatif ou `maxSolvingSeconds` < 1", content = @Content),
+            @ApiResponse(responseCode = "422", description = "Deux points rattaches au reseau routier ne sont relies par "
+                    + "aucune route (ex : ile sans liaison) : la reponse le designe", content = @Content),
             @ApiResponse(responseCode = "503", description = "Routing indisponible (matrice non calculable : donnees "
                     + "absentes ou graphe en cours de (re)construction)", content = @Content)
     })

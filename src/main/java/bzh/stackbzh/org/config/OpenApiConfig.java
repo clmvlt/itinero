@@ -47,6 +47,7 @@ public class OpenApiConfig {
                                 ### Codes de reponse transverses
                                 - `200` succes
                                 - `400` requete invalide (validation des champs)
+                                - `422` requete correcte mais sans solution (point en mer, aucune route entre deux points) : inutile de reessayer
                                 - `503` sous-systeme indisponible (donnees absentes / en cours de (re)construction)
                                 """)
                         .contact(new Contact().name("StackBZH"))

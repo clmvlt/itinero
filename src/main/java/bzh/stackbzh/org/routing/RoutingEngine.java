@@ -21,6 +21,9 @@ import com.graphhopper.util.GHUtility;
 import com.graphhopper.util.PMap;
 import com.graphhopper.util.Parameters;
 import com.graphhopper.util.PointList;
+import com.graphhopper.util.exceptions.ConnectionNotFoundException;
+import com.graphhopper.util.exceptions.PointNotFoundException;
+import com.graphhopper.util.exceptions.PointOutOfBoundsException;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +36,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Component
@@ -182,9 +186,22 @@ public class RoutingEngine {
         req.putHint(Parameters.Routing.CALC_POINTS, withPoints);
         GHResponse rsp = gh.route(req);
         if (rsp.hasErrors()) {
-            throw new RoutingException("Calcul d'itineraire impossible : " + rsp.getErrors());
+            throw toRoutingFailure(rsp.getErrors());
         }
         return rsp.getBest();
+    }
+
+    /**
+     * Un point en mer ou deux points sans route entre eux sont une limite de la REQUETE, pas une panne du service :
+     * ces cas ne doivent pas ressembler a un 503, ni alerter l'exploitant.
+     */
+    private static RuntimeException toRoutingFailure(List<Throwable> errors) {
+        boolean noRoute = errors.stream().anyMatch(e -> e instanceof PointNotFoundException
+                || e instanceof PointOutOfBoundsException || e instanceof ConnectionNotFoundException);
+        String detail = errors.stream().map(Throwable::getMessage).collect(Collectors.joining(" ; "));
+        return noRoute
+                ? new NoRouteException("Aucun itineraire possible : " + detail)
+                : new RoutingException("Calcul d'itineraire impossible : " + detail);
     }
 
     public PointCheck checkPoint(double lat, double lon) {
@@ -272,6 +289,13 @@ public class RoutingEngine {
 
     public static class RoutingException extends RuntimeException {
         public RoutingException(String message) {
+            super(message);
+        }
+    }
+
+    /** Le moteur fonctionne, mais aucun itineraire ne relie les points demandes. */
+    public static class NoRouteException extends RuntimeException {
+        public NoRouteException(String message) {
             super(message);
         }
     }
