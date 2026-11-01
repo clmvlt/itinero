@@ -2,6 +2,8 @@ package bzh.stackbzh.org.optimization.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
 
 import java.time.LocalDateTime;
@@ -10,14 +12,17 @@ import java.time.LocalDateTime;
         + "OPTIONNELLE : les deux absents = aucune contrainte horaire (« pas d'importance »). On peut ne donner "
         + "qu'une borne (ex : seulement `timeWindowEnd` = « avant 23h », seulement `timeWindowStart` = « pas avant 21h »).")
 public record VisitDto(
-        @Schema(description = "Identifiant du point (optionnel ; auto-genere si absent).", example = "A")
+        @Schema(description = "Identifiant du point (optionnel ; auto-genere si absent). S'il est fourni, il doit etre "
+                + "unique dans la requete, sinon 400.", example = "A")
         String id,
         @Schema(description = "Libelle lisible (optionnel).", example = "Pharmacie du Centre")
         String name,
-        @Schema(description = "Latitude WGS84.", example = "47.2184", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotNull Double lat,
-        @Schema(description = "Longitude WGS84.", example = "-1.5536", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotNull Double lon,
+        @Schema(description = "Latitude WGS84, dans [-90, 90].", example = "47.2184", minimum = "-90", maximum = "90",
+                requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotNull @DecimalMin("-90") @DecimalMax("90") Double lat,
+        @Schema(description = "Longitude WGS84, dans [-180, 180].", example = "-1.5536", minimum = "-180", maximum = "180",
+                requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotNull @DecimalMin("-180") @DecimalMax("180") Double lon,
         @Schema(description = "Demande / charge consommee a ce point (optionnel ; defaut 0). Comparee a la capacite du vehicule.",
                 example = "1")
         Integer demand,

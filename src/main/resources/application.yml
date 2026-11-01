@@ -60,6 +60,9 @@ app:
     # proche. Au-dela, le point est ECARTE de l'optimisation (statut TOO_FAR) au lieu
     # d'etre rattache a une route lointaine. 0 = desactive (tout point routable accepte).
     max-snap-distance-meters: ${APP_MAX_SNAP_DISTANCE:1000}
+    # Nombre maximal de points d'une matrice de temps (/routing/matrix, /optimization/*). Cout
+    # quadratique : 1000 points = 1 million de routages. Au-dela : 400.
+    max-matrix-points: ${APP_MAX_MATRIX_POINTS:1000}
   optimization:
     # Attente maximale toleree (en secondes) devant une fenetre horaire pas encore ouverte.
     # Au-dela, l'arret est considere comme ne correspondant pas au creneau (contrainte dure :

@@ -5,6 +5,7 @@ import bzh.stackbzh.org.routing.dto.GeometryFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
@@ -23,11 +24,11 @@ public record DispatchRequest(
                 requiredMode = Schema.RequiredMode.REQUIRED)
         @NotNull @Valid Coordinate depot,
 
-        @Schema(description = "Nombre de tournees (= de vehicules) a produire. REQUIS, >= 1. Le solveur utilise "
+        @Schema(description = "Nombre de tournees (= de vehicules) a produire. REQUIS, entre 1 et 1000. Le solveur utilise "
                 + "tous les vehicules des que les points le permettent (avec plus de vehicules que de points, les "
                 + "vehicules excedentaires ont une tournee vide). 1 = simple optimisation d'ordre (TSP).",
-                example = "5", requiredMode = Schema.RequiredMode.REQUIRED, minimum = "1")
-        @NotNull @Min(1) Integer vehicleCount,
+                example = "5", requiredMode = Schema.RequiredMode.REQUIRED, minimum = "1", maximum = "1000")
+        @NotNull @Min(1) @Max(1000) Integer vehicleCount,
 
         @Schema(description = "Capacite par vehicule (memes unites que `demand` des visites). FACULTATIF : la "
                 + "repartition n'en a pas besoin (elle se fait sur les durees). Si fournie, elle s'ajoute comme "

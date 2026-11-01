@@ -161,6 +161,7 @@ d'environnement :
 | `APP_DOWNLOAD_STALL_TIMEOUT` | `180` | délai (s) sans le moindre octet reçu au-delà duquel le transfert est considéré bloqué |
 | `APP_OSM_URL` | Geofabrik France | source du réseau routier |
 | `APP_BAN_URL` | BAN France | source des adresses |
+| `APP_MAX_MATRIX_POINTS` | `1000` | nombre maximal de points d'une matrice de temps (au-delà : 400) |
 | `APP_DISPATCH_SOLVING_SECONDS` | `10` | temps de résolution par défaut de `/dispatch` |
 | `APP_DISPATCH_MAX_SOLVING_SECONDS` | `60` | plafond du temps de résolution de `/dispatch` |
 | `APP_SHIPMENTS_SOLVING_SECONDS` | `5` | temps de résolution de `/optimize` **quand la requête contient des missions appairées** |

@@ -146,8 +146,8 @@ public class OptimizationController {
                     - `demand` garde sa semantique : une SOMME comparee a `vehicleCapacity` sur la tournee \
                     entiere, et non un suivi de la charge a bord. Le porter sur le `pickup` et laisser le \
                     `delivery` a 0, sinon la charge est comptee deux fois.
-                    - Les identifiants doivent etre uniques dans la requete des qu'une mission est presente \
-                    (l'appairage se fait par identifiant) -> sinon **400**.""")
+                    - Les identifiants doivent etre uniques dans la requete, qu'il y ait des missions ou non \
+                    (la matrice des temps et l'appairage passent par eux) -> sinon **400**.""")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Tournee(s) optimisee(s). Verifier `feasible` (false = "
                     + "au moins une fenetre horaire (retard ou attente > `maxWaitingSeconds`), une capacite non "
@@ -157,7 +157,7 @@ public class OptimizationController {
                     + "ou parce que l'autre extremite de leur mission l'etait)."),
             @ApiResponse(responseCode = "400", description = "Depot manquant/non rattachable au reseau routier, "
                     + "requete sans aucun point (`visits` et `shipments` vides), mission sans `pickup` ni "
-                    + "`delivery`, identifiant de point duplique (requete avec missions), fenetre horaire "
+                    + "`delivery`, identifiant de point duplique, coordonnees hors bornes, plus de 1000 vehicules ou de points, fenetre horaire "
                     + "invalide (`timeWindowStart` > `timeWindowEnd`), `maxWaitingSeconds` negatif ou "
                     + "`maxSolvingSeconds` < 1",
                     content = @Content),
@@ -260,7 +260,7 @@ public class OptimizationController {
                     + "`pairingViolations`) et `skippedVisits` (points ecartes)."),
             @ApiResponse(responseCode = "400", description = "Depot manquant ou non rattachable au reseau routier, "
                     + "`vehicleCount` absent ou < 1, requete sans aucun point (`visits` et `shipments` vides), "
-                    + "mission sans `pickup` ni `delivery`, identifiant de point duplique (requete avec missions), "
+                    + "mission sans `pickup` ni `delivery`, identifiant de point duplique, coordonnees hors bornes, plus de 1000 vehicules ou de points, "
                     + "coordonnee manquante, fenetre horaire invalide (`timeWindowStart` > `timeWindowEnd`), "
                     + "`maxWaitingSeconds` negatif ou `maxSolvingSeconds` < 1", content = @Content),
             @ApiResponse(responseCode = "422", description = "Deux points rattaches au reseau routier ne sont relies par "

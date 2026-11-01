@@ -203,7 +203,7 @@ public class OptimizationService {
      * Un point a visiter avant verification : son identifiant definitif, son DTO, et son appairage eventuel
      * ({@code shipmentId} / {@code stopType} / identifiant de l'autre extremite, tous null pour un arret simple).
      */
-    private record VisitSpec(String id, VisitDto dto, String shipmentId, StopType stopType, String pairedId) {
+    record VisitSpec(String id, VisitDto dto, String shipmentId, StopType stopType, String pairedId) {
     }
 
     /**
@@ -212,7 +212,7 @@ public class OptimizationService {
      * Une mission a une seule extremite ne cree qu'un point, sans appairage : l'autre bout est le depot, qui
      * encadre deja la tournee.
      */
-    private static List<VisitSpec> toSpecs(List<VisitDto> visitDtos, List<ShipmentDto> shipmentDtos) {
+    static List<VisitSpec> toSpecs(List<VisitDto> visitDtos, List<ShipmentDto> shipmentDtos) {
         List<VisitSpec> specs = new ArrayList<>();
         int idx = 0;
         for (VisitDto dto : visitDtos) {
@@ -232,9 +232,7 @@ public class OptimizationService {
                 specs.add(new VisitSpec(deliveryId, shipment.delivery(), shipmentId, StopType.DELIVERY, pickupId));
             }
         }
-        if (!shipmentDtos.isEmpty()) {
-            checkUniqueIds(specs);
-        }
+        checkUniqueIds(specs);
         return specs;
     }
 
@@ -247,16 +245,15 @@ public class OptimizationService {
 
     /**
      * Les missions sont reliees PAR IDENTIFIANT et la matrice des temps est indexee par identifiant de
-     * location : un doublon relierait la mauvaise extremite et fausserait silencieusement les temps de trajet.
-     * Verifie uniquement quand la requete contient des missions, pour ne rien changer aux requetes historiques.
+     * location : un doublon relierait la mauvaise extremite et fausserait silencieusement les temps de trajet,
+     * mission ou pas (constate : une tournee renvoyee 200 avec une distance fausse de 25 %).
      */
     private static void checkUniqueIds(List<VisitSpec> specs) {
         Set<String> seen = new HashSet<>();
         for (VisitSpec spec : specs) {
             if (!seen.add(spec.id())) {
                 throw new IllegalArgumentException("Identifiant de point duplique : '" + spec.id()
-                        + "'. Les missions appairees sont reliees par identifiant : chaque visite et chaque "
-                        + "extremite de mission doit en avoir un unique.");
+                        + "'. Chaque visite et chaque extremite de mission doit avoir un identifiant unique.");
             }
         }
     }

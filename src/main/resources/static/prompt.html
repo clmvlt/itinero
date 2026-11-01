@@ -74,7 +74,7 @@ Toutes les requêtes/réponses sont en JSON (Content-Type: application/json), SA
 
 CONVENTIONS D'ERREUR (transverses à tous les endpoints) :
   - 200 : succès.
-  - 400 : requête invalide (validation des champs). Corps = ProblemDetail (RFC 7807), media type application/problem+json.
+  - 400 : requête invalide (validation des champs, coordonnées hors bornes, valeur non numérique). Corps = ProblemDetail (RFC 7807), media type application/problem+json.
   - 422 : /routing/route et /routing/matrix (et /optimization si deux points retenus n'ont aucune liaison) : requête correcte mais sans solution (point en mer, hors zone couverte, aucune route). Inutile de réessayer : corriger les points.
   - 503 : sous-système indisponible (ses données ne sont pas encore chargées, ou en cours de (re)construction). Corps = ProblemDetail.
   Un client robuste DOIT gérer le 503 : interroger le ./status de la brique avant d'appeler, et/ou réessayer plus tard.
@@ -430,7 +430,7 @@ Exemple : 100 points, 5 tournées, 20 s de résolution, polylignes :
 
 Codes : 200 (vérifier feasible + pairingViolations + skippedVisits) ; 400 dépôt manquant/non rattachable,
 vehicleCount absent ou < 1, requête sans aucun point (visits ET shipments vides), mission sans pickup ni delivery,
-identifiant dupliqué (requête avec shipments), timeWindowStart > timeWindowEnd, maxWaitingSeconds < 0 ou
+identifiant dupliqué, coordonnées hors bornes, plus de 1000 véhicules ou de points, timeWindowStart > timeWindowEnd, maxWaitingSeconds < 0 ou
 maxSolvingSeconds < 1 ; 503 routing indisponible.
 
 ====================================================================

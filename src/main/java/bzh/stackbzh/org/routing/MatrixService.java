@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.routing;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -9,13 +10,21 @@ import java.util.stream.IntStream;
 public class MatrixService {
 
     private final RoutingEngine engine;
+    /** Le cout est quadratique : 10 000 points representeraient 100 millions de routages sur le pool commun. */
+    private final int maxPoints;
 
-    public MatrixService(RoutingEngine engine) {
+    public MatrixService(RoutingEngine engine,
+                         @Value("${app.routing.max-matrix-points:1000}") int maxPoints) {
         this.engine = engine;
+        this.maxPoints = maxPoints;
     }
 
     public long[][] timeMatrixSeconds(List<double[]> points) {
         int n = points.size();
+        if (n > maxPoints) {
+            throw new IllegalArgumentException("Trop de points pour une matrice de temps : " + n
+                    + " (maximum " + maxPoints + ", app.routing.max-matrix-points).");
+        }
         long[][] matrix = new long[n][n];
         IntStream.range(0, n).parallel().forEach(i -> {
             double[] from = points.get(i);

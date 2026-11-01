@@ -66,7 +66,7 @@ public class RoutingController {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Itineraire calcule"),
             @ApiResponse(responseCode = "400", description = "Corps invalide : ni (`from`+`to`) ni `points` (>= 2) fournis, "
-                    + "ou coordonnees invalides", content = @Content),
+                    + "ou coordonnees hors bornes WGS84", content = @Content),
             @ApiResponse(responseCode = "422", description = "Un point est hors du reseau routier (en mer, hors zone "
                     + "couverte), ou deux points ne sont relies par aucune route : la reponse le designe",
                     content = @Content),
@@ -90,10 +90,12 @@ public class RoutingController {
                     Calcule la matrice NxN des temps de trajet (secondes) entre tous les points fournis.
                     `durationsSeconds[i][j]` = temps pour aller du point i au point j (peut etre asymetrique \
                     a cause des sens uniques ; la diagonale vaut 0).
-                    Utilise en amont d'une optimisation. Cout : N*N routages (rapide grace aux Contraction Hierarchies).""")
+                    Utilise en amont d'une optimisation. Cout : N*N routages (rapide grace aux Contraction Hierarchies). \
+                    Le nombre de points est plafonne par `app.routing.max-matrix-points` (defaut 1000).""")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Matrice calculee"),
-            @ApiResponse(responseCode = "400", description = "Liste de points vide ou invalide", content = @Content),
+            @ApiResponse(responseCode = "400", description = "Liste de points vide ou invalide (coordonnees hors bornes "
+                    + "WGS84), ou plus de points que le plafond configure", content = @Content),
             @ApiResponse(responseCode = "422", description = "Un point est hors du reseau routier (en mer, hors zone "
                     + "couverte), ou deux points ne sont relies par aucune route : la reponse le designe",
                     content = @Content),

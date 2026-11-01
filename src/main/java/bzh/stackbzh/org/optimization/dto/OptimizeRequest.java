@@ -5,6 +5,7 @@ import bzh.stackbzh.org.routing.dto.GeometryFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
@@ -20,9 +21,9 @@ public record OptimizeRequest(
                 requiredMode = Schema.RequiredMode.REQUIRED)
         @NotNull @Valid Coordinate depot,
 
-        @Schema(description = "Nombre de vehicules. 1 = optimisation d'ordre simple (TSP). Defaut : 1.",
-                example = "1", defaultValue = "1")
-        Integer vehicleCount,
+        @Schema(description = "Nombre de vehicules, au plus 1000. 1 = optimisation d'ordre simple (TSP). Defaut : 1.",
+                example = "1", defaultValue = "1", maximum = "1000")
+        @Max(1000) Integer vehicleCount,
 
         @Schema(description = "Capacite par vehicule (memes unites que `demand`). Null = illimite.",
                 example = "10", nullable = true)
