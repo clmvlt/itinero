@@ -102,6 +102,13 @@ app:
     # finalScore = scoreTexte * scale / (scale + distance). A `scale` metres, le score est divise
     # par 2 ; au-dela il decroit doucement. Plus la valeur est petite, plus la proximite domine.
     proximity-scale-meters: ${APP_GEOCODING_PROXIMITY_SCALE:10000}
+    # Points d'interet (commerces, services, gares...) extraits de l'extrait OSM (app.routing.osm-file) :
+    # aucun telechargement supplementaire. Index reconstruit a chaque mise a jour du fichier OSM.
+    poi:
+      enabled: ${APP_POI_ENABLED:true}
+      index-dir: ${APP_POI_INDEX_DIR:data/poi-index}
+      # Threads de decodage du fichier OSM pendant la construction de l'index.
+      worker-threads: ${APP_POI_WORKER_THREADS:4}
   notifications:
     # Webhook Discord ou sont signalees les erreurs de l'API : 503 (routing/geocoding
     # indisponible), visites ecartees d'une optimisation (UNROUTABLE/TOO_FAR), depot

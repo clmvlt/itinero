@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.data;
 
+import bzh.stackbzh.org.common.DataPaths;
 import bzh.stackbzh.org.data.DataDownloadService.DownloadResult;
 import bzh.stackbzh.org.geocoding.AddressSearchService;
 import bzh.stackbzh.org.routing.RoutingEngine;
@@ -30,7 +31,7 @@ public class DataBootstrap {
     private final String graphCache;
     private final String banFile;
     private final String banUrl;
-    private final String indexDir;
+    private final AddressSearchService addressSearchService;
     private final DataDownloadService downloadService;
     private final StatusRegistry status;
 
@@ -41,7 +42,7 @@ public class DataBootstrap {
             @Value("${app.routing.graph-cache}") String graphCache,
             @Value("${app.geocoding.ban-file}") String banFile,
             @Value("${app.geocoding.ban-url}") String banUrl,
-            @Value("${app.geocoding.index-dir}") String indexDir,
+            AddressSearchService addressSearchService,
             DataDownloadService downloadService,
             StatusRegistry status) {
         this.autoDownload = autoDownload;
@@ -50,7 +51,7 @@ public class DataBootstrap {
         this.graphCache = graphCache;
         this.banFile = banFile;
         this.banUrl = banUrl;
-        this.indexDir = indexDir;
+        this.addressSearchService = addressSearchService;
         this.downloadService = downloadService;
         this.status = status;
     }
@@ -60,7 +61,7 @@ public class DataBootstrap {
         if (!autoDownload) {
             return null;
         }
-        if (!Files.exists(Path.of(osmFile)) && isEmptyOrMissing(Path.of(graphCache))) {
+        if (!Files.exists(Path.of(osmFile)) && !DataPaths.isNonEmptyDirectory(Path.of(graphCache))) {
             log.info("Fichier OSM manquant : telechargement (~5 Go, cela peut etre long)...");
             status.setComponent(RoutingEngine.COMPONENT, ComponentState.DOWNLOADING,
                     "Telechargement du reseau routier (~5 Go)...");
@@ -74,7 +75,7 @@ public class DataBootstrap {
         if (!autoDownload) {
             return null;
         }
-        if (!Files.exists(Path.of(banFile)) && isEmptyOrMissing(Path.of(indexDir))) {
+        if (!Files.exists(Path.of(banFile)) && !addressSearchService.hasUsableAddressIndex()) {
             log.info("Fichier BAN manquant : telechargement (~900 Mo)...");
             status.setComponent(AddressSearchService.COMPONENT, ComponentState.DOWNLOADING,
                     "Telechargement des adresses BAN (~900 Mo)...");
@@ -90,13 +91,5 @@ public class DataBootstrap {
             log.error("Telechargement automatique echoue pour {}.", url, e);
             return null;
         }
-    }
-
-    private static boolean isEmptyOrMissing(Path dir) {
-        if (!Files.isDirectory(dir)) {
-            return true;
-        }
-        String[] entries = dir.toFile().list();
-        return entries == null || entries.length == 0;
     }
 }

@@ -95,7 +95,7 @@ public class DataUpdateService {
         this.status = status;
         this.notifier = notifier;
         this.osm = new Dataset("OSM", "Reseau routier (OSM)", EMOJI_MAP, osmUrl, Path.of(osmFile),
-                RoutingEngine.COMPONENT, this::graphMetrics, () -> routingEngine.reload(true), routingEngine::isReady);
+                RoutingEngine.COMPONENT, this::graphMetrics, this::rebuildFromOsm, routingEngine::isReady);
         this.ban = new Dataset("BAN", "Adresses (BAN)", EMOJI_PIN, banUrl, Path.of(banFile),
                 AddressSearchService.COMPONENT, this::addressMetrics, addressSearchService::reload,
                 addressSearchService::isReady);
@@ -295,14 +295,22 @@ public class DataUpdateService {
                 DiscordNotifier.Level.INFO);
     }
 
+    /** Le fichier OSM alimente le graphe ET les points d'interet ; le geocoding reste servi par l'index POI precedent. */
+    private void rebuildFromOsm() {
+        routingEngine.reload(true);
+        addressSearchService.rebuildPoiIndex();
+    }
+
     private Map<String, Long> graphMetrics() {
-        RoutingEngine.GraphStats stats = routingEngine.graphStats();
-        if (stats == null) {
-            return Map.of();
-        }
         Map<String, Long> metrics = new LinkedHashMap<>();
-        metrics.put("Noeuds", (long) stats.nodes());
-        metrics.put("Aretes", (long) stats.edges());
+        RoutingEngine.GraphStats stats = routingEngine.graphStats();
+        if (stats != null) {
+            metrics.put("Noeuds", (long) stats.nodes());
+            metrics.put("Aretes", (long) stats.edges());
+        }
+        if (addressSearchService.isPoiReady()) {
+            metrics.put("Points d'interet", addressSearchService.poiCount());
+        }
         return metrics;
     }
 

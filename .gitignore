@@ -17,6 +17,7 @@ data/*.csv
 data/*.csv.gz
 data/graph-cache/
 data/address-index/
+data/poi-index/
 data/*-graph/
 data/test-*
 

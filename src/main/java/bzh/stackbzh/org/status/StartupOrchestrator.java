@@ -14,7 +14,8 @@ import org.springframework.stereotype.Component;
 /**
  * Chargement asynchrone des donnees apres le demarrage de Tomcat, dans l'ordre (RAM maitrisee) :
  * telechargement initial OSM si absent -> graphe routier -> telechargement initial BAN si absent
- * -> index d'adresses -> puis {@link DataUpdateService#runOnStartup} (verification qu'une version
+ * -> index d'adresses -> index des points d'interet (la recherche d'adresse est deja servie pendant sa
+ * construction) -> puis {@link DataUpdateService#runOnStartup} (verification qu'une version
  * plus recente n'est pas publiee, mise a jour + compte rendu Discord le cas echeant). L'API est
  * donc servie avec les donnees existantes pendant qu'une eventuelle mise a jour se telecharge.
  */
@@ -43,6 +44,7 @@ public class StartupOrchestrator {
     public void onReady() {
         status.setComponent(RoutingEngine.COMPONENT, ComponentState.WAITING, "En attente de chargement...");
         status.setComponent(AddressSearchService.COMPONENT, ComponentState.WAITING, "En attente de chargement...");
+        status.setComponent(AddressSearchService.POI_COMPONENT, ComponentState.WAITING, "En attente de chargement...");
 
         Thread thread = new Thread(this::loadAll, "startup-init");
         thread.setDaemon(true);
@@ -66,6 +68,12 @@ public class StartupOrchestrator {
         } catch (Exception e) {
             log.error("Initialisation du geocoding en echec.", e);
             status.setComponent(AddressSearchService.COMPONENT, ComponentState.ERROR, "Echec : " + e.getMessage());
+        }
+        try {
+            addressSearchService.initializePoi();
+        } catch (Exception e) {
+            log.error("Initialisation des points d'interet en echec.", e);
+            status.setComponent(AddressSearchService.POI_COMPONENT, ComponentState.ERROR, "Echec : " + e.getMessage());
         }
         log.info("Chargement asynchrone des donnees : termine.");
 

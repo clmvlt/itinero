@@ -35,6 +35,7 @@ public class StatusController {
     private final String graphCache;
     private final String banFile;
     private final String indexDir;
+    private final String poiIndexDir;
     private final boolean autoDownload;
     private final boolean updateOnStart;
     private final String updateCron;
@@ -45,6 +46,7 @@ public class StatusController {
                             @Value("${app.routing.graph-cache}") String graphCache,
                             @Value("${app.geocoding.ban-file}") String banFile,
                             @Value("${app.geocoding.index-dir}") String indexDir,
+                            @Value("${app.geocoding.poi.index-dir:data/poi-index}") String poiIndexDir,
                             @Value("${app.data.auto-download}") boolean autoDownload,
                             @Value("${app.data.update-on-start:true}") boolean updateOnStart,
                             @Value("${app.data.update-cron}") String updateCron) {
@@ -55,6 +57,7 @@ public class StatusController {
         this.graphCache = graphCache;
         this.banFile = banFile;
         this.indexDir = indexDir;
+        this.poiIndexDir = poiIndexDir;
         this.autoDownload = autoDownload;
         this.updateOnStart = updateOnStart;
         this.updateCron = updateCron;
@@ -87,6 +90,7 @@ public class StatusController {
         data.add(dataDir("Cache du graphe", graphCache));
         data.add(dataFile("Adresses (BAN)", banFile));
         data.add(dataDir("Index d'adresses", indexDir));
+        data.add(dataDir("Index des points d'interet", poiIndexDir));
 
         Runtime rt = Runtime.getRuntime();
         long used = rt.totalMemory() - rt.freeMemory();
@@ -104,7 +108,7 @@ public class StatusController {
         LinksDto links = new LinksDto("/swagger-ui.html", "/v3/api-docs");
 
         return new StatusResponse("spring-org", overall, uptime, registry.startedAtMillis(),
-                routingEngine.profileName(), addressSearchService.documentCount(),
+                routingEngine.profileName(), addressSearchService.documentCount(), addressSearchService.poiCount(),
                 jvm, components, downloads, data, dataUpdate(), links);
     }
 
@@ -160,9 +164,10 @@ public class StatusController {
             @Schema(description = "Temps ecoule depuis le demarrage, en secondes.", example = "3600") long uptimeSeconds,
             @Schema(description = "Horodatage du demarrage (epoch millis).", example = "1757491200000") long startedAtMillis,
             @Schema(description = "Profil de routage GraphHopper actif.", example = "car") String routingProfile,
-            @Schema(description = "Nombre d'adresses indexees (-1 si l'index n'est pas charge).", example = "26123456") int addressCount,
+            @Schema(description = "Nombre d'adresses numerotees indexees (-1 si l'index n'est pas charge).", example = "26123456") int addressCount,
+            @Schema(description = "Nombre de points d'interet indexes (0 si leur index n'est pas charge).", example = "1250000") long poiCount,
             JvmDto jvm,
-            @Schema(description = "Etat de chaque sous-systeme (Routing, Geocoding).") List<ComponentDto> components,
+            @Schema(description = "Etat de chaque sous-systeme (Routing, Geocoding, Points d'interet).") List<ComponentDto> components,
             @Schema(description = "Telechargements connus depuis le demarrage (en cours ou termines).") List<DownloadDto> downloads,
             @Schema(description = "Presence et taille des fichiers/dossiers de donnees.") List<DataFileDto> data,
             @Schema(description = "Mise a jour automatique des donnees : configuration, prochaine execution, derniere execution.")
