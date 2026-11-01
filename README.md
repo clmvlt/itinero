@@ -8,10 +8,10 @@ l'outil VROOM en ligne de commande.
 |---|---|---|
 | **Routing** | GraphHopper (embarqué) | itinéraires routiers réels + matrices de temps |
 | **Optimisation (VRP/TSP)** | Timefold | ordre de passage optimal de N points |
-| **Géocodage** | Lucene + BAN | recherche / autocomplétion d'adresse |
+| **Géocodage** | Lucene + BAN + OSM | recherche / autocomplétion d'adresses, de voies, de communes et de points d'intérêt (`carrefour rennes`, `boulangerie`) |
 
 Tout fonctionne à partir de fichiers locaux : un extrait OpenStreetMap de la France
-(routing) et la Base Adresse Nationale (géocodage).
+(routing et points d'intérêt) et la Base Adresse Nationale (adresses).
 
 ---
 
@@ -35,7 +35,7 @@ mvn spring-boot:run
 L'API écoute sur **http://localhost:8080** et répond immédiatement.
 
 Au **premier démarrage**, elle télécharge automatiquement les fichiers manquants puis
-construit ses caches (graphe routier + index d'adresses) — cela prend plusieurs minutes :
+construit ses caches (graphe routier, index des adresses, index des points d'intérêt) — cela prend plusieurs minutes :
 
 - `data/france-latest.osm.pbf` (~5 Go, Geofabrik)
 - `data/adresses-france.csv.gz` (~900 Mo, Base Adresse Nationale)
@@ -142,7 +142,14 @@ est décrit avec des exemples. C'est la référence à jour de l'API.
 
 ### Géocodage
 - `GET /geocoding/status`
-- `GET /geocoding/search?q=rue du bocage&limit=10`
+- `GET /geocoding/search?q=rue du bocage&limit=10` — voies (une par commune)
+- `GET /geocoding/search?q=12 bis rue du bocage rennes` — adresse précise
+- `GET /geocoding/search?q=rennes` — commune
+- `GET /geocoding/search?q=carrefour rennes` — point d'intérêt, par nom ou enseigne
+- `GET /geocoding/search?q=boulangerie&lat=48.11&lon=-1.68&types=poi` — par type, les plus proches d'abord
+
+  Tolérant aux accents, apostrophes, abréviations (`st`, `bd`, `av`...), mots vides et fautes de frappe (`carefour`).
+  Chaque résultat indique son `type` : `housenumber`, `street`, `municipality` ou `poi` ; `types` restreint la recherche.
 
 ---
 
@@ -159,8 +166,11 @@ d'environnement :
 | `APP_DOWNLOAD_ATTEMPTS` | `5` | échecs consécutifs **sans progression** tolérés par fichier ; une coupure réseau est **reprise** là où elle s'est arrêtée (HTTP `Range`) au lieu de tout recommencer |
 | `APP_DOWNLOAD_RETRY_DELAY` | `15` | attente (s) avant la 2ᵉ tentative, doublée ensuite |
 | `APP_DOWNLOAD_STALL_TIMEOUT` | `180` | délai (s) sans le moindre octet reçu au-delà duquel le transfert est considéré bloqué |
-| `APP_OSM_URL` | Geofabrik France | source du réseau routier |
+| `APP_OSM_URL` | Geofabrik France | source du réseau routier et des points d'intérêt |
 | `APP_BAN_URL` | BAN France | source des adresses |
+| `APP_POI_ENABLED` | `true` | indexer les points d'intérêt du fichier OSM |
+| `APP_POI_INDEX_DIR` | `data/poi-index` | dossier de l'index des points d'intérêt |
+| `APP_POI_WORKER_THREADS` | `4` | threads de décodage du fichier OSM pendant son indexation |
 | `APP_MAX_MATRIX_POINTS` | `1000` | nombre maximal de points d'une matrice de temps (au-delà : 400) |
 | `APP_DISPATCH_SOLVING_SECONDS` | `10` | temps de résolution par défaut de `/dispatch` |
 | `APP_DISPATCH_MAX_SOLVING_SECONDS` | `60` | plafond du temps de résolution de `/dispatch` |

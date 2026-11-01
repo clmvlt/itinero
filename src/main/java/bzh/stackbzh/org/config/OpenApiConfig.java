@@ -15,7 +15,7 @@ public class OpenApiConfig {
         return new OpenAPI()
                 .info(new Info()
                         .title("spring-org API")
-                        .version("0.3.0")
+                        .version("0.4.0")
                         .description("""
                                 API **100 % locale** (aucune dependance a une API externe a l'execution) reunissant trois briques :
 
@@ -28,17 +28,18 @@ public class OpenApiConfig {
                                 s'appuyer sur la capacite ; temps de resolution choisi par requete. \
                                 Les deux acceptent en OPTION des **missions appairees** (`shipments` : chargement a un \
                                 endroit -> enlevement a un autre), servies par le meme vehicule et dans cet ordre.
-                                3. **Geocoding** (`/geocoding`) — recherche / autocompletion d'adresse via un index Lucene \
-                                alimente par la Base Adresse Nationale (BAN).
+                                3. **Geocoding** (`/geocoding`) — recherche / autocompletion d'adresses, de voies et de communes \
+                                (Base Adresse Nationale, BAN) et de **points d'interet** (commerces, enseignes, services publics, \
+                                gares... extraits du meme fichier OpenStreetMap que le routing), via des index Lucene locaux.
 
                                 ### Donnees
                                 Les fichiers (OSM ~5 Go, BAN ~900 Mo) sont **telecharges automatiquement** au demarrage s'ils manquent. \
                                 Ils sont ensuite **mis a jour automatiquement** par un pipeline commun : **(1) a chaque demarrage**, une fois \
                                 les moteurs charges avec les donnees existantes (l'API reste servie pendant ce temps), si la source publie une \
                                 version plus recente (requete HEAD, comparaison `Last-Modified` avec la version locale) ; **(2) tous les \
-                                dimanches a 8h** (heure de Paris). Une mise a jour re-telecharge le fichier, reconstruit le graphe / l'index \
+                                dimanches a 8h** (heure de Paris). Une mise a jour re-telecharge le fichier, reconstruit le graphe / les index \
                                 et bascule a chaud. Pendant la reconstruction du graphe routier, `/routing` et `/optimization` renvoient \
-                                **503** ; le geocoding reste disponible pendant la reconstruction de son index. Chaque execution produit un \
+                                **503** ; le geocoding reste disponible pendant la reconstruction de ses index. Chaque execution produit un \
                                 **compte rendu** (declencheur, machine, versions publiees avant/apres, tailles, noeuds/aretes du graphe, \
                                 adresses indexees, durees) publie sur le webhook Discord configure et resume dans `GET /status` \
                                 (objet `dataUpdate`). Pendant qu'une brique n'a pas ses donnees, ses endpoints renvoient **503** \

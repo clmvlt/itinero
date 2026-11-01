@@ -65,7 +65,8 @@ spring-org est une API REST 100 % locale (aucune dépendance externe à l'exécu
      /dispatch = répartition automatique de N points (ex : 100) en K tournées (ex : 5) équilibrées en durée.
      Les deux acceptent en OPTION des MISSIONS APPAIRÉES (shipments : chargement quelque part → enlèvement
      ailleurs), garanties sur le MÊME véhicule et dans cet ordre.
-  3. Geocoding    — recherche / autocomplétion d'adresse (index Lucene sur la Base Adresse Nationale BAN).
+  3. Geocoding    — recherche / autocomplétion d'adresses, de voies, de communes (index Lucene sur la Base Adresse Nationale BAN)
+     et de points d'intérêt : commerces, services, gares… (extraits du même fichier OpenStreetMap que le routing).
 
 URL de base (production) : https://ors.stack.bzh
   (en local : http://localhost:8080)
@@ -81,7 +82,7 @@ CONVENTIONS D'ERREUR (transverses à tous les endpoints) :
 
 DÉMARRAGE / DISPONIBILITÉ :
   Chaque brique se charge de façon asynchrone au démarrage du serveur (téléchargement + construction des index/graphe, potentiellement plusieurs minutes au tout premier lancement). Tant qu'une brique n'est pas prête, ses endpoints renvoient 503. Vérifier la disponibilité via les endpoints status (voir plus bas).
-  Les données sont mises à jour automatiquement (au démarrage si une version plus récente est publiée par la source, et chaque dimanche à 8h Europe/Paris). Pendant la reconstruction du graphe routier (plusieurs dizaines de minutes), /routing et /optimization renvoient 503 ; le geocoding reste disponible pendant la reconstruction de son index. GET /status expose la dernière mise à jour et la prochaine planifiée (objet dataUpdate).
+  Les données sont mises à jour automatiquement (au démarrage si une version plus récente est publiée par la source, et chaque dimanche à 8h Europe/Paris). Pendant la reconstruction du graphe routier (plusieurs dizaines de minutes), /routing et /optimization renvoient 503 ; le geocoding reste disponible pendant la reconstruction de ses index. GET /status expose la dernière mise à jour et la prochaine planifiée (objet dataUpdate).
 
 ====================================================================
 TYPES PARTAGÉS
@@ -438,52 +439,71 @@ maxSolvingSeconds < 1 ; 503 routing indisponible.
 ====================================================================
 
 --- GET /geocoding/status ---
-Réponse 200 : { "ready": boolean }   // si false → /search renvoie 503.
+Réponse 200 : { "ready": boolean, "poiReady": boolean, "addressCount": integer, "poiCount": integer }
+  ready=false → /search renvoie 503. poiReady=false → /search répond, mais sans résultats de type "poi"
+  (index en construction, fichier OSM absent ou fonction désactivée).
 
 --- GET /geocoding/search ---
-But : recherche / autocomplétion d'adresse plein texte (style GPS), avec coordonnées GPS.
+But : recherche / autocomplétion plein texte (style GPS) d'adresses, de voies, de communes et de POINTS D'INTÉRÊT
+(commerces, enseignes, services publics, gares, sites touristiques…), avec coordonnées GPS.
 Paramètres de query :
-  q     : string (REQUIS)  — texte recherché (adresse, rue, ville…). L'autocomplétion s'applique au DERNIER mot.
+  q     : string (REQUIS)  — adresse, rue, commune, code postal, nom de lieu, enseigne, type de commerce.
   limit : integer          — nb max de résultats, défaut 10, borné à [1,50] (valeurs hors bornes ramenées).
   lat   : number | absent  — latitude de la position de référence (biais de proximité, optionnel).
   lon   : number | absent  — longitude de la position de référence.
-Règle lat/lon : fournir les DEUX ou AUCUN. Fournir l'un sans l'autre, ou hors bornes WGS84 → 400.
+  types : string | absent  — types acceptés, séparés par des virgules : housenumber, street, municipality, poi.
+                             Absent = tous. Ex : types=poi ; types=housenumber,street pour un usage purement postal.
+Règle lat/lon : fournir les DEUX ou AUCUN. L'un sans l'autre, hors bornes WGS84, valeur non numérique ou type inconnu → 400.
 
-NIVEAU DE RÉSULTAT (automatique selon q) :
-  • Si q ne contient AUCUN numéro de voie (ex "rue du bocage") → résultats AGRÉGÉS PAR VOIE :
-    une seule entrée par rue distincte (clé rue+code postal+commune), type="street", houseNumber vide,
-    libellé sans numéro. On liste les rues qui existent, pas tous leurs numéros.
-  • Si q contient un numéro (ex "12 rue du bocage") → ADRESSES PRÉCISES, type="housenumber".
-    Un numéro = jeton de 1 à 4 chiffres, éventuellement suivi d'une lettre ("12b"). Un code postal à 5 chiffres
-    n'est PAS considéré comme un numéro de voie.
+NATURE DES RÉSULTATS (champ "type", tous mélangés par défaut) :
+  • housenumber  : adresse précise. Seulement si q contient un numéro de voie existant, en tête ("12 bis rue du bocage")
+    ou en fin ("rue du bocage 12"). Un code postal n'est pas un numéro. "rue du 8 mai 1945" reste une voie.
+  • street       : voie, une entrée par rue distincte, sans numéro. Proposée aussi si le numéro demandé n'existe pas.
+  • municipality : commune, une entrée même si elle a plusieurs codes postaux ("rennes", "35000").
+  • poi          : point d'intérêt OpenStreetMap, avec name, category, categoryLabel, brand. Cherchable par nom
+    ("tour eiffel"), enseigne ("carrefour"), type ("boulangerie", "pharmacie", "essence"), et combinable avec une
+    commune ("carrefour rennes"). Seuls les objets avec un nom ou une enseigne dans OSM sont connus.
 
-PERTINENCE & PROXIMITÉ :
-  • La voie dont le nom correspond exactement au texte (numéro ignoré) est privilégiée devant les
-    correspondances partielles (ex : "rue du bocage" fait remonter "Rue du Bocage" avant "Rue du Parc du Bocage").
-  • Si lat+lon fournis → résultats classés en favorisant les plus proches (distance réelle pondérant le score),
-    et chaque résultat expose distanceMeters. Sans position → classement purement textuel, distanceMeters = null.
+ÉCRITURE TOLÉRANTE :
+  • casse, accents, ligatures, apostrophes, tirets ignorés ; mots vides (de, la, du…) non exigés ; pluriels simples ignorés ;
+  • abréviations : st, ste, av, bd, pl, rte, che, imp, dr, gal, mal, pdt, hop… ; dernier mot complété ("rue de la paix ren") ;
+  • fautes de frappe : "carefour" trouve "Carrefour" (classé après les correspondances exactes). Si rien n'est trouvé, la
+    recherche se relâche : sans le numéro, puis correction de tous les mots de 4 lettres ou plus, puis un mot manquant toléré.
 
-LIMITE CONNUE : pas de tolérance aux fautes de frappe (le dernier mot est un préfixe strict ;
-"bocaje" ne trouve pas "bocage"). Chaque mot complet doit matcher (logique AND).
+CLASSEMENT & PROXIMITÉ :
+  • Un nom entièrement couvert par q passe devant une correspondance partielle : l'enseigne "Carrefour" avant
+    "Rue du Carrefour", "Rue du Bocage" avant "Rue du Parc du Bocage".
+  • Si lat+lon fournis → les résultats proches sont favorisés et chaque résultat expose distanceMeters. Les communes ne sont
+    PAS pénalisées par la distance ("paris" depuis Rennes trouve Paris). Sans position → distanceMeters = null.
+  • TOUJOURS fournir la position pour une recherche générique ("boulangerie", "carrefour"), sinon les résultats peuvent
+    être n'importe où en France.
 
-Réponse 200 : tableau (éventuellement vide) de AddressResult :
+Réponse 200 : tableau (éventuellement vide), trié par pertinence, de AddressResult :
   {
-    "label": string,            // libellé complet lisible ; en type "street" le numéro est omis
-    "houseNumber": string,      // numéro de voie ; vide pour type "street"
-    "street": string,           // nom de la voie
-    "postcode": string,
-    "city": string,
-    "lat": number, "lon": number,    // pour "street", point représentatif (le plus proche de la position si fournie)
-    "type": "street" | "housenumber",
-    "distanceMeters": number | null, // distance à la position fournie ; null si aucune position fournie
-    "score": number              // pertinence (plus haut = mieux). Sans position : score Lucene ; avec : score pondéré par proximité
+    "label": string,            // libellé lisible, à afficher tel quel : "12 bis Rue du Bocage, 35000 Rennes" (housenumber),
+                                // "Rue du Bocage, 35000 Rennes" (street), "35000 Rennes" (municipality),
+                                // "Carrefour Market, 35000 Rennes" (poi : nom, adresse si connue, commune)
+    "houseNumber": string,      // "12 bis" ; vide si pas une adresse précise
+    "street": string,           // vide pour municipality, et pour un poi dont la rue est inconnue d'OSM
+    "postcode": string,         // pour un poi : celui de la voie la plus proche (vide si aucune à moins de 3 km)
+    "city": string,             // idem
+    "lat": number, "lon": number,
+    "type": "housenumber" | "street" | "municipality" | "poi",
+    "distanceMeters": number | null, // null si aucune position fournie
+    "score": number,            // à comparer uniquement entre résultats d'une même requête
+    "name": string | null,          // poi uniquement : nom (ou enseigne si l'objet n'a pas de nom)
+    "category": string | null,      // poi uniquement : tag OSM "shop=supermarket", stable, pour choisir une icône
+    "categoryLabel": string | null, // poi uniquement : "Supermarche"
+    "brand": string | null          // poi uniquement : enseigne si connue
   }
-Codes : 200 (liste, possiblement vide) ; 400 (lat sans lon, hors bornes) ; 503 index indisponible.
+Codes : 200 (liste, possiblement vide) ; 400 (paramètres invalides) ; 503 index des adresses indisponible.
 
 Exemples :
-  GET /geocoding/search?q=rue du bocage
+  GET /geocoding/search?q=rennes
   GET /geocoding/search?q=rue du bocage&lat=48.11&lon=-1.68
-  GET /geocoding/search?q=12 rue de la paix par&limit=5
+  GET /geocoding/search?q=12 bis rue de la paix ren&limit=5
+  GET /geocoding/search?q=carrefour rennes
+  GET /geocoding/search?q=boulangerie&lat=48.11&lon=-1.68&types=poi
 
 ====================================================================
 4) STATUT / SANTÉ
@@ -496,7 +516,8 @@ Réponse 200 (StatusResponse) : état global de l'API.
     "uptimeSeconds": integer,
     "startedAtMillis": integer,
     "routingProfile": string,
-    "addressCount": integer,         // nb d'adresses indexées (-1 si indispo)
+    "addressCount": integer,         // nb d'adresses numérotées indexées (-1 si indispo)
+    "poiCount": integer,             // nb de points d'intérêt indexés (0 si leur index n'est pas chargé)
     "jvm": { "javaVersion": string, "pid": integer, "cpuCores": integer,
              "memUsedBytes": integer, "memMaxBytes": integer, "memUsedPercent": integer },
     "components": [ { "name": string, "state": string, "detail": string, "ready": boolean } ],
