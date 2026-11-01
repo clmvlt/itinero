@@ -64,6 +64,7 @@ public class OptimizationService {
 
     private static final Logger log = LoggerFactory.getLogger(OptimizationService.class);
     private static final int UNLIMITED_CAPACITY = Integer.MAX_VALUE / 2;
+    private static final String STATUS_OK = "OK";
 
     private final MatrixService matrixService;
     private final RoutingEngine routingEngine;
@@ -443,98 +444,17 @@ public class OptimizationService {
     }
 
     private Routes buildRoutes(VehicleRoutePlan solution, Prepared p, GeometryFormat geometryFormat) {
-        LocalDateTime departureTime = p.departureTime();
-        Integer maxWaiting = p.maxWaiting();
-        Location depot = p.depot();
-        Map<String, VisitDto> dtoById = p.dtoById();
-
         List<OptimizeResponse.RouteDto> routes = new ArrayList<>();
         int violations = 0;
         long grandTotalDriving = 0;
         double grandTotalDistance = 0;
 
         for (Vehicle vehicle : solution.getVehicles()) {
-            List<Visit> vehicleVisits = vehicle.getVisits();
-            RoutingEngine.Leg[] rawLegs = routeVehicleLegs(vehicleVisits, depot);
-
-            List<OptimizeResponse.StopDto> stops = new ArrayList<>();
-            double cumulativeDistance = 0;
-            long cumulativeDriving = 0;
-            long serviceTotal = 0;
-            long waitingTotal = 0;
-            LocalDateTime clock = departureTime;
-
-            List<double[]> routeGeometry = new ArrayList<>();
-
-            for (int k = 0; k < vehicleVisits.size(); k++) {
-                Visit visit = vehicleVisits.get(k);
-                Location loc = visit.getLocation();
-                VisitDto dto = dtoById.get(visit.getId());
-                RoutingEngine.Leg raw = rawLegs[k];
-                OptimizeResponse.LegDto leg = toLegDto(raw, geometryFormat);
-                appendGeometry(routeGeometry, raw.geometry());
-
-                // Heures reelles (durees de trajet issues du routage segment par segment) avec la
-                // meme regle que le solveur : attente si en avance sur la fenetre, retard si au-dela.
-                LocalDateTime windowStart = dto != null ? dto.timeWindowStart() : null;
-                LocalDateTime windowEnd = dto != null ? dto.timeWindowEnd() : null;
-                LocalDateTime arrival = clock.plusSeconds(leg.durationSeconds());
-                LocalDateTime serviceStart = windowStart != null && arrival.isBefore(windowStart) ? windowStart : arrival;
-                long waiting = Duration.between(arrival, serviceStart).getSeconds();
-                long late = windowEnd != null && arrival.isAfter(windowEnd)
-                        ? Duration.between(windowEnd, arrival).getSeconds() : 0;
-                long excessiveWaiting = maxWaiting != null ? Math.max(0, waiting - maxWaiting) : 0;
-                String status = late > 0 ? "LATE" : excessiveWaiting > 0 ? "WAITING_TOO_LONG" : "OK";
-                int service = visit.getServiceDurationSeconds();
-                LocalDateTime departure = serviceStart.plusSeconds(service);
-
-                cumulativeDistance += leg.distanceMeters();
-                cumulativeDriving += leg.durationSeconds();
-                serviceTotal += service;
-                waitingTotal += waiting;
-
-                OptimizeResponse.StopDto stop = new OptimizeResponse.StopDto(
-                        visit.getId(), visit.getName(), loc.getLat(), loc.getLon(),
-                        leg, cumulativeDistance, cumulativeDriving,
-                        arrival, serviceStart, departure, windowStart, windowEnd, waiting, excessiveWaiting, late,
-                        status, visit.getDemand(), visit.getShipmentId(),
-                        visit.getStopType() == null ? null : visit.getStopType().name());
-                stops.add(stop);
-                if (!"OK".equals(status)) {
-                    violations++;
-                }
-
-                clock = departure;
-            }
-
-            OptimizeResponse.LegDto returnLeg;
-            LocalDateTime returnTime;
-            if (vehicleVisits.isEmpty()) {
-                returnLeg = new OptimizeResponse.LegDto(0, 0, null, null);
-                returnTime = departureTime;
-            } else {
-                RoutingEngine.Leg rawReturn = rawLegs[vehicleVisits.size()];
-                returnLeg = toLegDto(rawReturn, geometryFormat);
-                appendGeometry(routeGeometry, rawReturn.geometry());
-                cumulativeDistance += returnLeg.distanceMeters();
-                cumulativeDriving += returnLeg.durationSeconds();
-                returnTime = clock.plusSeconds(returnLeg.durationSeconds());
-            }
-
-            grandTotalDriving += cumulativeDriving;
-            grandTotalDistance += cumulativeDistance;
-
-            double[][] routePoints = geometryFormat == GeometryFormat.POINTS
-                    ? routeGeometry.toArray(new double[0][]) : null;
-            String routePolyline = geometryFormat == GeometryFormat.NONE
-                    ? null : GeometryEncoder.encodePolyline(routeGeometry.toArray(new double[0][]));
-
-            routes.add(new OptimizeResponse.RouteDto(
-                    vehicle.getId(), departureTime, returnTime,
-                    cumulativeDriving, serviceTotal, waitingTotal,
-                    cumulativeDriving + serviceTotal + waitingTotal,
-                    cumulativeDistance, vehicle.getTotalDemand(), stops, returnLeg,
-                    routePoints, routePolyline));
+            OptimizeResponse.RouteDto route = buildRoute(vehicle, p, geometryFormat);
+            routes.add(route);
+            violations += (int) route.stops().stream().filter(s -> !STATUS_OK.equals(s.timeWindowStatus())).count();
+            grandTotalDriving += route.drivingTimeSeconds();
+            grandTotalDistance += route.distanceMeters();
         }
 
         int pairingViolations = countPairingViolations(solution);
@@ -543,6 +463,80 @@ public class OptimizationService {
         String score = solution.getScore() != null ? solution.getScore().toString() : "n/a";
         return new Routes(score, feasible, violations, pairingViolations, grandTotalDriving, grandTotalDistance,
                 routes);
+    }
+
+    private OptimizeResponse.RouteDto buildRoute(Vehicle vehicle, Prepared p, GeometryFormat geometryFormat) {
+        LocalDateTime departureTime = p.departureTime();
+        List<Visit> visits = vehicle.getVisits();
+        RoutingEngine.Leg[] rawLegs = routeVehicleLegs(visits, p.depot());
+
+        List<OptimizeResponse.StopDto> stops = new ArrayList<>();
+        List<double[]> geometry = new ArrayList<>();
+        double distance = 0;
+        long driving = 0;
+        long serviceTotal = 0;
+        long waitingTotal = 0;
+        LocalDateTime clock = departureTime;
+
+        for (int k = 0; k < visits.size(); k++) {
+            Visit visit = visits.get(k);
+            VisitDto dto = p.dtoById().get(visit.getId());
+            OptimizeResponse.LegDto leg = toLegDto(rawLegs[k], geometryFormat);
+            GeometryEncoder.appendSkippingJunction(geometry, rawLegs[k].geometry());
+            distance += leg.distanceMeters();
+            driving += leg.durationSeconds();
+
+            OptimizeResponse.StopDto stop = buildStop(visit, dto, leg, clock, p.maxWaiting(), distance, driving);
+            stops.add(stop);
+            serviceTotal += visit.getServiceDurationSeconds();
+            waitingTotal += stop.waitingSeconds();
+            clock = stop.departureTime();
+        }
+
+        OptimizeResponse.LegDto returnLeg = new OptimizeResponse.LegDto(0, 0, null, null);
+        LocalDateTime returnTime = departureTime;
+        if (!visits.isEmpty()) {
+            RoutingEngine.Leg rawReturn = rawLegs[visits.size()];
+            returnLeg = toLegDto(rawReturn, geometryFormat);
+            GeometryEncoder.appendSkippingJunction(geometry, rawReturn.geometry());
+            distance += returnLeg.distanceMeters();
+            driving += returnLeg.durationSeconds();
+            returnTime = clock.plusSeconds(returnLeg.durationSeconds());
+        }
+
+        double[][] fullGeometry = geometry.toArray(new double[0][]);
+        return new OptimizeResponse.RouteDto(
+                vehicle.getId(), departureTime, returnTime,
+                driving, serviceTotal, waitingTotal, driving + serviceTotal + waitingTotal,
+                distance, vehicle.getTotalDemand(), stops, returnLeg,
+                geometryFormat == GeometryFormat.POINTS ? fullGeometry : null,
+                geometryFormat == GeometryFormat.NONE ? null : GeometryEncoder.encodePolyline(fullGeometry));
+    }
+
+    /**
+     * Heures reelles d'un arret (durees de trajet issues du routage segment par segment) avec la meme regle que le
+     * solveur : attente si en avance sur la fenetre, retard si au-dela.
+     */
+    private static OptimizeResponse.StopDto buildStop(Visit visit, VisitDto dto, OptimizeResponse.LegDto leg,
+                                                      LocalDateTime clock, Integer maxWaiting,
+                                                      double cumulativeDistance, long cumulativeDriving) {
+        LocalDateTime windowStart = dto.timeWindowStart();
+        LocalDateTime windowEnd = dto.timeWindowEnd();
+        LocalDateTime arrival = clock.plusSeconds(leg.durationSeconds());
+        LocalDateTime serviceStart = windowStart != null && arrival.isBefore(windowStart) ? windowStart : arrival;
+        long waiting = Duration.between(arrival, serviceStart).getSeconds();
+        long late = windowEnd != null && arrival.isAfter(windowEnd)
+                ? Duration.between(windowEnd, arrival).getSeconds() : 0;
+        long excessiveWaiting = maxWaiting != null ? Math.max(0, waiting - maxWaiting) : 0;
+        String status = late > 0 ? "LATE" : excessiveWaiting > 0 ? "WAITING_TOO_LONG" : STATUS_OK;
+        Location location = visit.getLocation();
+        return new OptimizeResponse.StopDto(
+                visit.getId(), visit.getName(), location.getLat(), location.getLon(),
+                leg, cumulativeDistance, cumulativeDriving,
+                arrival, serviceStart, serviceStart.plusSeconds(visit.getServiceDurationSeconds()),
+                windowStart, windowEnd, waiting, excessiveWaiting, late,
+                status, visit.getDemand(), visit.getShipmentId(),
+                visit.getStopType() == null ? null : visit.getStopType().name());
     }
 
     /**
@@ -566,30 +560,22 @@ public class OptimizationService {
         return violations;
     }
 
+    /** Segments depot -> arrets -> depot, routes en parallele. */
     private RoutingEngine.Leg[] routeVehicleLegs(List<Visit> visits, Location depot) {
         if (visits.isEmpty()) {
             return new RoutingEngine.Leg[0];
         }
-        int legCount = visits.size() + 1;
-        double[][] from = new double[legCount][];
-        double[][] to = new double[legCount][];
+        List<Location> path = new ArrayList<>();
+        path.add(depot);
+        visits.forEach(v -> path.add(v.getLocation()));
+        path.add(depot);
 
-        Location first = visits.get(0).getLocation();
-        from[0] = new double[]{depot.getLat(), depot.getLon()};
-        to[0] = new double[]{first.getLat(), first.getLon()};
-        for (int k = 1; k < visits.size(); k++) {
-            Location prev = visits.get(k - 1).getLocation();
-            Location cur = visits.get(k).getLocation();
-            from[k] = new double[]{prev.getLat(), prev.getLon()};
-            to[k] = new double[]{cur.getLat(), cur.getLon()};
-        }
-        Location last = visits.get(visits.size() - 1).getLocation();
-        from[legCount - 1] = new double[]{last.getLat(), last.getLon()};
-        to[legCount - 1] = new double[]{depot.getLat(), depot.getLon()};
-
-        RoutingEngine.Leg[] legs = new RoutingEngine.Leg[legCount];
-        IntStream.range(0, legCount).parallel().forEach(k ->
-                legs[k] = routingEngine.route(from[k][0], from[k][1], to[k][0], to[k][1]));
+        RoutingEngine.Leg[] legs = new RoutingEngine.Leg[path.size() - 1];
+        IntStream.range(0, legs.length).parallel().forEach(k -> {
+            Location from = path.get(k);
+            Location to = path.get(k + 1);
+            legs[k] = routingEngine.route(from.getLat(), from.getLon(), to.getLat(), to.getLon());
+        });
         return legs;
     }
 
@@ -597,15 +583,5 @@ public class OptimizationService {
         double[][] points = format == GeometryFormat.POINTS ? leg.geometry() : null;
         String polyline = format == GeometryFormat.POLYLINE ? GeometryEncoder.encodePolyline(leg.geometry()) : null;
         return new OptimizeResponse.LegDto(leg.distanceMeters(), leg.durationSeconds(), points, polyline);
-    }
-
-    private static void appendGeometry(List<double[]> accumulator, double[][] segment) {
-        if (segment == null) {
-            return;
-        }
-        int start = accumulator.isEmpty() ? 0 : 1;
-        for (int i = start; i < segment.length; i++) {
-            accumulator.add(segment[i]);
-        }
     }
 }

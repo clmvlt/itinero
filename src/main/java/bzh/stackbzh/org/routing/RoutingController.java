@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -71,36 +70,15 @@ public class RoutingController {
             @ApiResponse(responseCode = "503", description = "Moteur de routing indisponible (graphe non charge)", content = @Content)
     })
     public RouteResponse route(@Valid @RequestBody RouteRequest request) {
-        List<Coordinate> waypoints = request.waypoints();
         GeometryFormat format = request.resolvedGeometryFormat();
-
-        double totalDistance = 0;
-        long totalDuration = 0;
-        List<double[]> mergedGeometry = new ArrayList<>();
-
-        for (int i = 0; i + 1 < waypoints.size(); i++) {
-            Coordinate a = waypoints.get(i);
-            Coordinate b = waypoints.get(i + 1);
-            RoutingEngine.Leg leg = engine.route(a.lat(), a.lon(), b.lat(), b.lon());
-            totalDistance += leg.distanceMeters();
-            totalDuration += leg.durationSeconds();
-            appendGeometry(mergedGeometry, leg.geometry());
-        }
-
-        double[][] fullGeometry = mergedGeometry.toArray(new double[0][]);
-        double[][] points = format == GeometryFormat.POINTS ? fullGeometry : null;
-        String polyline = format == GeometryFormat.NONE ? null : GeometryEncoder.encodePolyline(fullGeometry);
-        return new RouteResponse(totalDistance, totalDuration, format.name(), points, polyline);
+        RoutingEngine.Leg route = engine.routeThrough(toLatLon(request.waypoints()));
+        double[][] points = format == GeometryFormat.POINTS ? route.geometry() : null;
+        String polyline = format == GeometryFormat.NONE ? null : GeometryEncoder.encodePolyline(route.geometry());
+        return new RouteResponse(route.distanceMeters(), route.durationSeconds(), format.name(), points, polyline);
     }
 
-    private static void appendGeometry(List<double[]> accumulator, double[][] segment) {
-        if (segment == null) {
-            return;
-        }
-        int start = accumulator.isEmpty() ? 0 : 1;
-        for (int k = start; k < segment.length; k++) {
-            accumulator.add(segment[k]);
-        }
+    private static List<double[]> toLatLon(List<Coordinate> coordinates) {
+        return coordinates.stream().map(c -> new double[]{c.lat(), c.lon()}).toList();
     }
 
     @PostMapping("/matrix")
@@ -116,9 +94,7 @@ public class RoutingController {
             @ApiResponse(responseCode = "503", description = "Moteur de routing indisponible", content = @Content)
     })
     public MatrixResponse matrix(@Valid @RequestBody MatrixRequest request) {
-        List<double[]> points = request.points().stream()
-                .map(c -> new double[]{c.lat(), c.lon()})
-                .toList();
+        List<double[]> points = toLatLon(request.points());
         long[][] durations = matrixService.timeMatrixSeconds(points);
         return new MatrixResponse(points.size(), durations);
     }

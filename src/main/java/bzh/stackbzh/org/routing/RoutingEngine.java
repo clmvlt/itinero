@@ -19,6 +19,7 @@ import com.graphhopper.storage.index.Snap;
 import com.graphhopper.util.CustomModel;
 import com.graphhopper.util.GHUtility;
 import com.graphhopper.util.PMap;
+import com.graphhopper.util.Parameters;
 import com.graphhopper.util.PointList;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -29,7 +30,9 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.stream.Stream;
 
 @Component
@@ -147,26 +150,41 @@ public class RoutingEngine {
     }
 
     public Leg route(double fromLat, double fromLon, double toLat, double toLon) {
+        ResponsePath path = bestPath(fromLat, fromLon, toLat, toLon, true);
+        return new Leg(path.getDistance(), path.getTime() / 1000L, toGeometry(path.getPoints()));
+    }
+
+    /** Itineraire passant par tous les points dans l'ordre : distances et durees cumulees, trace continue. */
+    public Leg routeThrough(List<double[]> waypoints) {
+        double distance = 0;
+        long duration = 0;
+        List<double[]> geometry = new ArrayList<>();
+        for (int i = 0; i + 1 < waypoints.size(); i++) {
+            double[] from = waypoints.get(i);
+            double[] to = waypoints.get(i + 1);
+            Leg leg = route(from[0], from[1], to[0], to[1]);
+            distance += leg.distanceMeters();
+            duration += leg.durationSeconds();
+            GeometryEncoder.appendSkippingJunction(geometry, leg.geometry());
+        }
+        return new Leg(distance, duration, geometry.toArray(new double[0][]));
+    }
+
+    public long travelTimeSeconds(double fromLat, double fromLon, double toLat, double toLon) {
+        return bestPath(fromLat, fromLon, toLat, toLon, false).getTime() / 1000L;
+    }
+
+    private ResponsePath bestPath(double fromLat, double fromLon, double toLat, double toLon, boolean withPoints) {
         GraphHopper gh = ensureReady();
         GHRequest req = new GHRequest(fromLat, fromLon, toLat, toLon).setProfile(profile);
+        // Les instructions de navigation ne sont jamais exposees : inutile de les calculer.
+        req.putHint(Parameters.Routing.INSTRUCTIONS, false);
+        req.putHint(Parameters.Routing.CALC_POINTS, withPoints);
         GHResponse rsp = gh.route(req);
         if (rsp.hasErrors()) {
             throw new RoutingException("Calcul d'itineraire impossible : " + rsp.getErrors());
         }
-        ResponsePath path = rsp.getBest();
-        return new Leg(path.getDistance(), path.getTime() / 1000L, toGeometry(path.getPoints()));
-    }
-
-    public long travelTimeSeconds(double fromLat, double fromLon, double toLat, double toLon) {
-        GraphHopper gh = ensureReady();
-        GHRequest req = new GHRequest(fromLat, fromLon, toLat, toLon).setProfile(profile);
-        req.putHint("calc_points", false);
-        req.putHint("instructions", false);
-        GHResponse rsp = gh.route(req);
-        if (rsp.hasErrors()) {
-            throw new RoutingException("Calcul de matrice impossible : " + rsp.getErrors());
-        }
-        return rsp.getBest().getTime() / 1000L;
+        return rsp.getBest();
     }
 
     public PointCheck checkPoint(double lat, double lon) {

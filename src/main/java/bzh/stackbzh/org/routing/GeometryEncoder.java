@@ -1,10 +1,20 @@
 package bzh.stackbzh.org.routing;
 
+import java.util.List;
+
 public final class GeometryEncoder {
 
     public static final int DEFAULT_PRECISION = 5;
 
     private GeometryEncoder() {
+    }
+
+    /** Ajoute un troncon a une trace, sans dupliquer le point de jonction avec le troncon precedent. */
+    public static void appendSkippingJunction(List<double[]> trace, double[][] segment) {
+        int start = trace.isEmpty() ? 0 : 1;
+        for (int i = start; i < segment.length; i++) {
+            trace.add(segment[i]);
+        }
     }
 
     public static String encodePolyline(double[][] points) {
