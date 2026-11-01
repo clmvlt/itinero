@@ -49,7 +49,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li><b>reprise</b> : le fichier {@code .part} est conserve entre deux tentatives d'un meme appel
  *       et la suite est demandee en {@code Range: bytes=N-}, protegee par {@code If-Range}
  *       (ETag fort, sinon {@code Last-Modified}) — si la version publiee a change entre-temps, le
- *       serveur renvoie 200 et le fichier est repris depuis zero, jamais deux versions concatenees ;</li>
+ *       serveur renvoie 200 et le fichier est repris depuis zero, jamais deux versions concatenees ;
+ *       {@code app.data.download.max-attempts} borne les echecs CONSECUTIFS SANS PROGRESSION, pas le nombre
+ *       de coupures ;</li>
  *   <li><b>detection des blocages</b> : le timeout HTTP ne couvre pas la lecture du corps en mode
  *       flux ; un chien de garde ferme le flux si plus rien n'arrive pendant
  *       {@code app.data.download.stall-timeout-seconds}, ce qui transforme un blocage infini en
@@ -71,6 +73,8 @@ public class DataDownloadService {
     private static final long STATUS_EVERY_BYTES = 16L * 1024 * 1024;
     /** Marge exigee en plus de la taille annoncee : le disque ne doit pas finir a zero octet libre. */
     private static final long FREE_SPACE_MARGIN_BYTES = 256L * 1024 * 1024;
+    /** En dessous, une tentative n'a pas vraiment fait avancer le transfert : elle compte comme un echec sec. */
+    private static final long MIN_PROGRESS_BYTES = 1024 * 1024;
     /** Codes 4xx qui valent la peine d'etre reessayes (les autres sont definitifs). */
     private static final Set<Integer> RETRYABLE_CLIENT_ERRORS = Set.of(408, 423, 425, 429);
 
@@ -200,17 +204,23 @@ public class DataDownloadService {
         Transfer transfer = new Transfer(url, tmp, directory, name);
         Exception lastError = null;
         int attempt = 0;
-        while (attempt < maxAttempts) {
+        // Seuls comptent les echecs sans progression : Geofabrik bride a ~0,8 Mo/s, soit pres de 2 h de transfert
+        // pour l'extrait France. Sur une telle duree, plusieurs coupures sont normales et ne doivent pas epuiser
+        // les tentatives ni faire perdre les Go deja recus, tant que chaque connexion fait avancer le fichier.
+        int failuresWithoutProgress = 0;
+        while (failuresWithoutProgress < maxAttempts) {
             attempt++;
             if (attempt > 1) {
-                Duration delay = retryDelay.multipliedBy(1L << Math.min(attempt - 2, 3));
-                log.warn("Telechargement de {} : tentative {}/{} dans {} s ({} deja recus) - echec precedent : {}",
-                        url, attempt, maxAttempts, delay.toSeconds(),
-                        DataUpdateReport.formatBytes(transfer.received), describe(lastError));
+                Duration delay = retryDelay.multipliedBy(1L << Math.min(Math.max(failuresWithoutProgress - 1, 0), 3));
+                log.warn("Telechargement de {} : tentative {} dans {} s ({} deja recus, {}/{} echecs sans progression) "
+                                + "- echec precedent : {}",
+                        url, attempt, delay.toSeconds(), DataUpdateReport.formatBytes(transfer.received),
+                        failuresWithoutProgress, maxAttempts, describe(lastError));
                 if (!pause(delay)) {
                     break;
                 }
             }
+            long receivedBefore = transfer.received;
             try {
                 runAttempt(transfer, attempt);
                 return finish(url, target, transfer, start);
@@ -227,6 +237,8 @@ public class DataDownloadService {
                 lastError = e;
             }
             transfer.received = Math.max(0, sizeQuietly(tmp));
+            boolean progressed = transfer.received - receivedBefore >= MIN_PROGRESS_BYTES;
+            failuresWithoutProgress = progressed ? 0 : failuresWithoutProgress + 1;
         }
 
         status.updateDownload(name, transfer.received, transfer.total, true);

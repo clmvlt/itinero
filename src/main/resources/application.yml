@@ -35,7 +35,9 @@ app:
     # arretee (HTTP Range + If-Range : si la version publiee change entre-temps, le transfert
     # repart de zero au lieu de melanger deux versions).
     download:
-      # Nombre total de tentatives pour un meme fichier (1 = comportement d'origine, sans reprise).
+      # Nombre d'echecs CONSECUTIFS SANS PROGRESSION tolere pour un meme fichier (moins de 1 Mo recu). Une
+      # coupure qui a fait avancer le transfert ne compte pas : Geofabrik bride a ~0,8 Mo/s, soit pres de
+      # 2 h pour l'extrait France, et plusieurs coupures sont normales sur cette duree.
       # Un echec definitif (404, espace disque insuffisant) arrete la boucle immediatement.
       max-attempts: ${APP_DOWNLOAD_ATTEMPTS:5}
       # Attente avant la 2e tentative, doublee ensuite (15 s, 30 s, 60 s, 120 s).

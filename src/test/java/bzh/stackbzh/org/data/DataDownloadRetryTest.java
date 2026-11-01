@@ -102,6 +102,22 @@ class DataDownloadRetryTest {
     }
 
     @Test
+    void desCoupuresRepeteesQuiFontAvancerLeTransfertNEpuisentPasLesTentatives() throws IOException {
+        // Transfert bride sur des heures : la connexion tombe plus souvent que le nombre de tentatives configure (3).
+        int size = 6 * 1024 * 1024;
+        int perConnection = 3 * 512 * 1024;
+        byte[] big = payload(size, 1);
+        server = new FakeServer((request, out, attempt) -> sendFile(request, out, big, "\"v1\"", perConnection));
+
+        Path target = dir.resolve("file.bin");
+        DownloadResult result = service().download(server.url(), target);
+
+        assertEquals(size, result.bytes());
+        assertArrayEquals(big, Files.readAllBytes(target));
+        assertEquals(4, server.requests(), "chaque connexion apporte 1,5 Mo : 4 suffisent, sans echec definitif");
+    }
+
+    @Test
     void unePublicationPendantLeTransfertFaitRepartirDeZero() throws IOException {
         // Le serveur republie entre les deux tentatives : If-Range ne correspond plus -> 200 complet.
         server = new FakeServer((request, out, attempt) -> {
