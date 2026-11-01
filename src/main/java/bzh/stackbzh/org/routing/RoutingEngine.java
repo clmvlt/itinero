@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.routing;
 
+import bzh.stackbzh.org.common.DataPaths;
 import bzh.stackbzh.org.status.ComponentState;
 import bzh.stackbzh.org.status.StatusRegistry;
 import com.graphhopper.GHRequest;
@@ -87,9 +88,7 @@ public class RoutingEngine {
     private GraphHopper buildOrNull(boolean isReload) {
         Path osm = Path.of(osmFile);
         Path cache = Path.of(graphCache);
-        boolean hasCache = Files.isDirectory(cache)
-                && cache.toFile().list() != null
-                && cache.toFile().list().length > 0;
+        boolean hasCache = DataPaths.isNonEmptyDirectory(cache);
 
         if (!Files.exists(osm) && !hasCache) {
             String msg = "Fichier OSM absent (" + osm.toAbsolutePath() + "). Voir data/README.md.";

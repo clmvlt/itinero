@@ -1,5 +1,7 @@
 package bzh.stackbzh.org.status;
 
+import bzh.stackbzh.org.common.DataPaths;
+import bzh.stackbzh.org.data.DataDownloadService;
 import bzh.stackbzh.org.data.DataUpdateReport;
 import bzh.stackbzh.org.geocoding.AddressSearchService;
 import bzh.stackbzh.org.routing.RoutingEngine;
@@ -140,22 +142,13 @@ public class StatusController {
     private static DataFileDto dataFile(String label, String path) {
         Path p = Path.of(path);
         boolean present = Files.isRegularFile(p);
-        long size = present ? sizeQuietly(p) : -1;
+        long size = present ? DataDownloadService.sizeQuietly(p) : -1;
         return new DataFileDto(label, p.toString(), present, size);
     }
 
     private static DataFileDto dataDir(String label, String path) {
         Path p = Path.of(path);
-        boolean present = Files.isDirectory(p) && p.toFile().list() != null && p.toFile().list().length > 0;
-        return new DataFileDto(label, p.toString(), present, -1);
-    }
-
-    private static long sizeQuietly(Path p) {
-        try {
-            return Files.size(p);
-        } catch (Exception e) {
-            return -1;
-        }
+        return new DataFileDto(label, p.toString(), DataPaths.isNonEmptyDirectory(p), -1);
     }
 
     @Schema(description = "Etat complet de l'API (reponse de GET /status).")
