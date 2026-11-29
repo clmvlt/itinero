@@ -188,9 +188,30 @@ d'environnement :
 | `APP_DISPATCH_MAX_SOLVING_SECONDS` | `60` | plafond du temps de résolution de `/dispatch` |
 | `APP_SHIPMENTS_SOLVING_SECONDS` | `5` | temps de résolution de `/optimize` **quand la requête contient des missions appairées** |
 | `APP_SHIPMENTS_MAX_SOLVING_SECONDS` | `60` | plafond correspondant |
-| `timefold.solver.termination.spent-limit` | `5s` | temps alloué au solveur |
+| `timefold.solver.termination.spent-limit` | `1s` | temps alloué au solveur pour `/optimize` sans mission |
 
 Lancer sans données (tests / CI) : `APP_AUTO_DOWNLOAD=false`.
+
+---
+
+## Tests et intégration continue
+
+```bash
+./mvnw verify    # tests + controle de format (spotless) + rapport de couverture target/site/jacoco/
+./mvnw spotless:apply   # corrige imports inutiles / ordre des imports / espaces de fin de ligne
+```
+
+- Les tests n'ont besoin d'aucune donnée ni d'aucun réseau externe : graphe sur une grille OSM synthétique, mini
+  fichier BAN, serveurs HTTP simulés ; un test charge le contexte complet et vérifie que `/v3/api-docs` expose les
+  schémas et chemins clés.
+- Deux familles sont exclues par défaut car elles utilisent les vraies données de `data/` (seulement lues, index
+  construits dans `target/`) :
+  - mesures de performance : `./mvnw test -Dtest.excludedGroups= -Dgroups=benchmark -Dtest=PerformanceBenchmarkTest` ;
+  - pertinence du geocoding (~100 requêtes, taux de réussite minimal, rates affichés ; ~12 min au premier lancement) :
+    `./mvnw test -Dtest.excludedGroups= -Dgroups=relevance -Dtest=GeocodingRelevanceTest`.
+- GitHub Actions (`.github/workflows/ci.yml`) : `./mvnw verify` sous JDK 21 et recherche de secrets dans tout
+  l'historique (gitleaks). Dependabot (`.github/dependabot.yml`) propose chaque semaine les mises à jour Maven et
+  Actions.
 
 ---
 
@@ -214,7 +235,10 @@ python deploy/deploy.py
 ```
 
 La configuration (hôte, identifiants, chemin distant, service) se met dans `deploy/.env`,
-qui n'est **pas versionné**. Options : `--no-build`, `--with-tests`, `--no-restart`.
+qui n'est **pas versionné**. Toutes ses variables `APP_*`, `SERVER_*`, `SPRING_*`, `LOGGING_*`, `MANAGEMENT_*`
+et `JAVA_TOOL_OPTIONS` (dont le webhook Discord `APP_DISCORD_WEBHOOK`) sont envoyées au serveur dans `api.env`, lu par
+le service systemd. Les tests sont lancés avant le build ; après le redémarrage, le script attend que `/status`
+réponde et remet le jar précédent sinon. Options : `--no-build`, `--skip-tests`, `--no-restart`, `--dry-run`.
 
 ---
 

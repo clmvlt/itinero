@@ -3,6 +3,7 @@ package bzh.stackbzh.org.optimization;
 import ai.timefold.solver.core.api.solver.Solver;
 import ai.timefold.solver.core.api.solver.SolverConfigOverride;
 import ai.timefold.solver.core.api.solver.SolverFactory;
+import ai.timefold.solver.core.api.solver.SolverJob;
 import ai.timefold.solver.core.api.solver.SolverManager;
 import ai.timefold.solver.core.config.solver.EnvironmentMode;
 import ai.timefold.solver.core.config.solver.SolverConfig;
@@ -173,20 +174,27 @@ class DispatchSolverTest {
         try {
             List<Location> locs = buildClusters(3, 8);
 
-            long t0 = System.currentTimeMillis();
-            manager.solveBuilder().withProblemId(UUID.randomUUID()).withProblem(problem(locs, 3, true))
-                    .run().getFinalBestSolution();
-            long defaultMs = System.currentTimeMillis() - t0;
+            SolverJob<VehicleRoutePlan> defaultJob = manager.solveBuilder().withProblemId(UUID.randomUUID())
+                    .withProblem(problem(locs, 3, true)).run();
+            defaultJob.getFinalBestSolution();
+            long defaultMs = defaultJob.getSolvingDuration().toMillis();
 
-            long t1 = System.currentTimeMillis();
-            manager.solveBuilder().withProblemId(UUID.randomUUID()).withProblem(problem(locs, 3, true))
+            SolverJob<VehicleRoutePlan> overriddenJob = manager.solveBuilder().withProblemId(UUID.randomUUID())
+                    .withProblem(problem(locs, 3, true))
                     .withConfigOverride(new SolverConfigOverride()
                             .withTerminationSpentLimit(Duration.ofSeconds(3)))
-                    .run().getFinalBestSolution();
-            long overriddenMs = System.currentTimeMillis() - t1;
+                    .run();
+            overriddenJob.getFinalBestSolution();
+            long overriddenMs = overriddenJob.getSolvingDuration().toMillis();
 
-            assertTrue(defaultMs < 2500, "sans surcharge : ~1 s (mesure " + defaultMs + " ms)");
-            assertTrue(overriddenMs >= 2800, "avec surcharge : ~3 s (mesure " + overriddenMs + " ms)");
+            // Duree de resolution mesuree par Timefold (hors attente en file et construction du solveur), et
+            // comparaison RELATIVE : avant, "sans surcharge < 2500 ms" en temps mural echouait sur une machine chargee.
+            // La limite de temps est un plancher garanti (aucune autre terminaison configuree ici) ; l'ecart de 2 s
+            // entre les deux budgets laisse une large marge a la charge de la machine.
+            assertTrue(overriddenMs >= 3000, "avec surcharge : au moins 3 s (mesure " + overriddenMs + " ms)");
+            assertTrue(defaultMs >= 1000, "sans surcharge : au moins 1 s (mesure " + defaultMs + " ms)");
+            assertTrue(overriddenMs - defaultMs >= 1000, "la surcharge allonge la resolution (" + defaultMs
+                    + " ms -> " + overriddenMs + " ms)");
         } finally {
             manager.close();
         }
