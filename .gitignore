@@ -20,6 +20,10 @@ data/address-index/
 data/poi-index/
 data/*-graph/
 data/test-*
+data/*.part
+
+# Sorties de verification locale (cf. CLAUDE.md)
+apidocs.json
 
 # IDE
 .idea/
