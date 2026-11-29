@@ -12,9 +12,11 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -32,6 +34,8 @@ final class GeoSearchEngine {
      * stockes par frappe, pour n'en garder que 50.
      */
     private static final int MAX_POOL = 300;
+    /** Score d'un POI homonyme d'une voie de sa commune, relatif a cette voie : juste derriere elle. */
+    private static final double HOMONYM_POI_FACTOR = 0.99;
 
     /** Une recherche, a l'identique : la casse du texte n'y change rien (GeoText normalise), la position si. */
     record SearchKey(String text, int limit, Double lat, Double lon, Set<GeoKind> kinds) {
@@ -141,6 +145,21 @@ final class GeoSearchEngine {
             double score = ranker.score(entry, distance, proximityScaleMeters);
             ranked.add(new Ranked(entry, distance, score));
         }
+        // Un POI qui porte exactement le nom d'une voie de sa commune (arret de tram "Quai de la Fosse", restaurant
+        // "Le Canebiere") passe juste derriere cette voie : la voie est la reponse stable, le POI reste propose.
+        Map<String, Double> bestStreet = new HashMap<>();
+        for (Ranked r : ranked) {
+            if (r.entry().kind() == GeoKind.STREET) {
+                bestStreet.merge(homonymKey(r.entry()), r.score(), Math::max);
+            }
+        }
+        if (!bestStreet.isEmpty()) {
+            ranked.replaceAll(r -> {
+                Double street = r.entry().kind() == GeoKind.POI ? bestStreet.get(homonymKey(r.entry())) : null;
+                return street != null && r.score() >= street
+                        ? new Ranked(r.entry(), r.distance(), street * HOMONYM_POI_FACTOR) : r;
+            });
+        }
         ranked.sort(Comparator.comparingDouble(Ranked::score).reversed()
                 .thenComparing(r -> r.entry().label()));
 
@@ -155,6 +174,12 @@ final class GeoSearchEngine {
             }
         }
         return results;
+    }
+
+    /** Nom (sans le « Voie » generique de la BAN) et commune : egaux pour une voie et un POI qui porte son nom. */
+    private static String homonymKey(GeoEntry entry) {
+        return String.join(" ", GeoRanker.nameTokens(entry, List.of())) + "|"
+                + String.join(" ", GeoText.rawTokens(entry.city()));
     }
 
     /**

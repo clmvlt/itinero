@@ -50,8 +50,18 @@ final class GeoQuery {
      * @param term   forme indexee (abreviation developpee, sans pluriel)
      * @param prefix le mot tel que saisi s'il est peut-etre en cours de saisie, null sinon. Pas sa forme sans pluriel :
      *               "le mans" ne doit pas devenir un debut de "Mana".
+     * @param elided le mot sans l'article elide colle devant ("dantrain" -> "antrain", {@link GeoText#elided}), null
+     *               sinon ; cherche en plus du mot, classe un peu en dessous d'un mot exact
      */
-    record Token(String term, String prefix) {
+    record Token(String term, String prefix, String elided) {
+        Token(String term, String prefix) {
+            this(term, prefix, null);
+        }
+
+        /** Debut du mot sans l'article, s'il est en cours de saisie et elide ("dantr" -> "antr"). */
+        String elidedPrefix() {
+            return prefix != null && elided != null ? prefix.substring(1) : null;
+        }
     }
 
     private final String numberKey;
@@ -90,7 +100,7 @@ final class GeoQuery {
                 // couvrirait des centaines de milliers de termes pour un apport nul. Elle compte des la 2e lettre.
                 continue;
             }
-            Token token = new Token(GeoText.canonical(word), last ? word : null);
+            Token token = new Token(GeoText.canonical(word), last ? word : null, GeoText.elided(word));
             all.add(token);
             if (numberRange == null || i < numberRange[0] || i >= numberRange[1]) {
                 address.add(token);
@@ -250,6 +260,12 @@ final class GeoQuery {
         alternatives.add(new TermQuery(term), Occur.SHOULD);
         if (token.prefix() != null) {
             alternatives.add(new PrefixQuery(new Term(GeoEntry.FIELD_SEARCH, token.prefix())), Occur.SHOULD);
+        }
+        if (token.elided() != null) {
+            alternatives.add(new TermQuery(new Term(GeoEntry.FIELD_SEARCH, token.elided())), Occur.SHOULD);
+            if (token.elidedPrefix() != null) {
+                alternatives.add(new PrefixQuery(new Term(GeoEntry.FIELD_SEARCH, token.elidedPrefix())), Occur.SHOULD);
+            }
         }
         int edits = GeoText.allowedEdits(token.term());
         if (fuzzy && edits > 0) {

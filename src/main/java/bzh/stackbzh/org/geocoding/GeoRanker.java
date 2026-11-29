@@ -35,7 +35,7 @@ final class GeoRanker {
 
     double score(GeoEntry entry, double distanceMeters, double scaleMeters) {
         List<GeoQuery.Token> tokens = entry.kind() == GeoKind.HOUSENUMBER ? addressQueryTokens : queryTokens;
-        List<String> nameTokens = GeoText.significantTokens(entry.name());
+        List<String> nameTokens = nameTokens(entry, tokens);
         List<String> contextTokens = contextTokens(entry);
         List<String> poiStreetTokens = entry.kind() == GeoKind.POI ? GeoText.significantTokens(entry.street()) : List.of();
         List<String> categoryTokens = entry.kind() == GeoKind.POI
@@ -84,6 +84,7 @@ final class GeoRanker {
         double correspondence = tokens.isEmpty() ? 1.0 : matched / tokens.size();
 
         double coverage = nameTokens.isEmpty() ? 0 : (double) coveredNameTokens.size() / nameTokens.size();
+        boolean wholeNameExact = correspondence >= w.exact() && coverage >= 1;
         if (categoryHit) {
             coverage = Math.max(coverage, w.categoryCoverage());
         }
@@ -94,8 +95,25 @@ final class GeoRanker {
                 + (firstMatchesFirst ? w.firstWordBonus() : 0);
 
         return correspondence * correspondence * nameScore * kindFactor(entry)
-                * cityFactor(entry, termsOutsideName) * proximity(entry, correspondence, distanceMeters, scaleMeters);
+                * cityFactor(entry, termsOutsideName) * proximity(entry, wholeNameExact, distanceMeters, scaleMeters);
     }
+
+    /**
+     * Mots du nom qui comptent pour la couverture. La BAN prefixe par un « Voie » generique ~41 000 adresses dont le type
+     * est inconnu ("Voie la canebiere") : sans le retirer, "la canebiere" ne couvrait que la moitie du nom et un
+     * restaurant "Le Canebiere" passait devant la rue. Garde si la requete le contient ("voie romaine").
+     */
+    static List<String> nameTokens(GeoEntry entry, List<GeoQuery.Token> queryTokens) {
+        List<String> tokens = GeoText.significantTokens(entry.name());
+        boolean address = entry.kind() == GeoKind.STREET || entry.kind() == GeoKind.HOUSENUMBER;
+        if (address && tokens.size() > 1 && tokens.get(0).equals(GENERIC_STREET_TYPE)
+                && queryTokens.stream().noneMatch(t -> t.term().equals(GENERIC_STREET_TYPE))) {
+            return tokens.subList(1, tokens.size());
+        }
+        return tokens;
+    }
+
+    static final String GENERIC_STREET_TYPE = "voie";
 
     /**
      * "pharmacie rennes" : etre vraiment a Rennes compte plus qu'un nom ressemblant ("Pharmacie de la Renney"). Seulement
@@ -111,15 +129,21 @@ final class GeoRanker {
     }
 
     /**
-     * Une commune nommee exactement se cherche ou qu'elle soit ("paris" depuis Rennes). En cours de saisie ("lou"), elle
-     * n'est qu'une suggestion parmi d'autres : la distance compte comme pour le reste.
+     * Une commune nommee exactement (tous les mots de la requete exacts ET tout son nom couvert) se cherche loin, d'autant
+     * plus loin qu'elle est grande : son echelle de proximite est multipliee par adresses / namedCityAddressesPerScale.
+     * "paris" depuis Rennes trouve Paris ; "hopital" pres de Lyon ne propose plus "L'Hopital" (Moselle, 400 km) avant les
+     * hopitaux de Lyon. Avant, toute commune dont les mots de la requete etaient exacts echappait a la distance, meme
+     * partiellement nommee ("Hopital-Camfrout", 744 km). En cours de saisie ("lou"), la distance compte normalement.
      */
-    private double proximity(GeoEntry entry, double correspondence, double distanceMeters, double scaleMeters) {
-        boolean namedExactly = entry.kind() == GeoKind.MUNICIPALITY && correspondence >= w.exact();
-        if (Double.isNaN(distanceMeters) || namedExactly) {
+    private double proximity(GeoEntry entry, boolean wholeNameExact, double distanceMeters, double scaleMeters) {
+        if (Double.isNaN(distanceMeters)) {
             return 1.0;
         }
-        return scaleMeters / (scaleMeters + distanceMeters);
+        double scale = scaleMeters;
+        if (entry.kind() == GeoKind.MUNICIPALITY && wholeNameExact) {
+            scale *= Math.max(1.0, entry.weight() / w.namedCityAddressesPerScale());
+        }
+        return scale / (scale + distanceMeters);
     }
 
     private double kindFactor(GeoEntry entry) {
@@ -146,6 +170,13 @@ final class GeoRanker {
         }
         if (query.prefix() != null && documentToken.startsWith(query.prefix())) {
             return w.prefixFloor() + (1 - w.prefixFloor()) * query.prefix().length() / documentToken.length();
+        }
+        if (query.elided() != null && query.elided().equals(documentToken)) {
+            return w.elision();
+        }
+        String elidedPrefix = query.elidedPrefix();
+        if (elidedPrefix != null && documentToken.startsWith(elidedPrefix)) {
+            return w.elision() * (w.prefixFloor() + (1 - w.prefixFloor()) * elidedPrefix.length() / documentToken.length());
         }
         int edits = GeoText.allowedEdits(query.term());
         if (edits > 0 && GeoText.editDistance(query.term(), documentToken, edits) <= edits) {

@@ -24,16 +24,21 @@ package bzh.stackbzh.org.geocoding;
  * @param municipalitySizeWeight poids de log10(adresses) d'une commune : devant un POI homonyme, meme notable
  * @param poiFactor             facteur de nature d'un POI (multiplie par son importance)
  * @param streetFactor          facteur de nature d'une voie
+ * @param elision               qualite d'un mot trouve sans son article elide colle ("dantrain" pour "Rue d'Antrain") :
+ *                              juste sous un mot exact, pour qu'un vrai "Lorient" passe devant "Rue de l'Orient"
+ * @param namedCityAddressesPerScale une commune nommee exactement voit son echelle de proximite multipliee par
+ *                              (adresses / cette valeur) : Paris (~150 000 adresses) se trouve depuis Rennes, un village
+ *                              homonyme d'un nom commun ("L'Hopital", ~2 000) ne passe plus devant l'hopital voisin
  */
 record RankingWeights(double exact, double prefixFloor, double fuzzy, double categoryCoverage, double contextWeight,
                       double poiStreetWeight, double cityMatchFactor, double coverageWeight, double firstWordBonus,
                       double housenumberFactor, double municipalityBase, double municipalitySizeWeight,
-                      double poiFactor, double streetFactor) {
+                      double poiFactor, double streetFactor, double elision, double namedCityAddressesPerScale) {
 
     /** Valeurs reglees sur les cas de {@code GeoSearchTest} et des recherches reelles. */
     static final RankingWeights DEFAULT = new RankingWeights(
             1.0, 0.6, 0.5, 0.7, 0.85,
             0.6, 2.0, 4, 1,
             1.3, 1.9, 0.15,
-            1.05, 1.0);
+            1.05, 1.0, 0.9, 500);
 }

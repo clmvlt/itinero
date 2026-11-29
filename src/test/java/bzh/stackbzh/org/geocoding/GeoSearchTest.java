@@ -65,8 +65,11 @@ class GeoSearchTest {
             o;1;;Rue de Rivoli;75001;75101;Paris 1er Arrondissement;;2.34;48.86;
             p;2;;Rue de Belleville;75019;75119;Paris 19e Arrondissement;;2.38;48.87;
             q;1;;Rue du Bourg;52370;52421;Rennepont;;4.85;48.15;
+            r;3;;Voie la canebiere;13001;13201;Marseille 1er Arrondissement;;5.38;43.297;
+            s;20;;Quai de la Fosse;44000;44109;Nantes;;-1.565;47.211;
+            t;2;;Rue du Château;57490;57322;L'Hôpital;;6.73;49.16;
             """;
-    private static final long NUMBERED_ADDRESSES = 17;
+    private static final long NUMBERED_ADDRESSES = 20;
 
     private static final String OSM = """
             <?xml version='1.0' encoding='UTF-8'?>
@@ -103,6 +106,15 @@ class GeoSearchTest {
               </node>
               <node id="9" lat="48.1101" lon="-1.6801">
                 <tag k="amenity" v="charging_station"/><tag k="name" v="Carrefour Market"/>
+              </node>
+              <node id="40" lat="43.2972" lon="5.3805">
+                <tag k="amenity" v="restaurant"/><tag k="name" v="Le Canebière"/>
+              </node>
+              <node id="41" lat="47.2112" lon="-1.5652">
+                <tag k="tourism" v="attraction"/><tag k="name" v="Quai de la Fosse"/>
+              </node>
+              <node id="42" lat="48.1215" lon="-1.6935">
+                <tag k="amenity" v="hospital"/><tag k="name" v="Hôpital Pontchaillou"/>
               </node>
               <node id="10" lat="48.2000" lon="-1.7000"/>
               <node id="11" lat="48.2000" lon="-1.6900"/>
@@ -224,6 +236,49 @@ class GeoSearchTest {
         assertEquals("Rue d'Alsace, 35000 Rennes", first("rue d'alsace").label());
         assertEquals("Rue d'Alsace, 35000 Rennes", first("rue alsace rennes").label());
         assertEquals("Avenue de l'Europe, 35200 Rennes", first("avenue de l'europe rennes").label());
+    }
+
+    /** Apostrophe omise, article colle : la recherche approchee ne le rattrapait pas (meme premiere lettre exigee). */
+    @Test
+    void elidedArticleWithoutApostropheMatches() {
+        assertEquals("Rue d'Alsace, 35000 Rennes", first("rue dalsace rennes").label());
+        assertEquals("Rue d'Alsace, 35000 Rennes", first("rue dals").label(), "en cours de saisie");
+        assertEquals("Avenue de l'Europe, 35200 Rennes", first("avenue leurope").label());
+        // Une fausse elision ne doit rien casser : "rennes" n'est pas "r'ennes", "lhopital" trouve L'Hopital.
+        assertEquals("35000 Rennes", first("rennes").label());
+        assertEquals("57490 L'Hôpital", first("lhopital").label());
+    }
+
+    /**
+     * Un POI qui porte le nom exact d'une voie de sa commune (arret, restaurant) passe juste derriere la voie, et le
+     * « Voie » generique de la BAN ("Voie la canebiere") ne compte pas dans la couverture du nom.
+     */
+    @Test
+    void streetComesBeforeAPoiNamedAfterIt() {
+        List<AddressResult> fosse = search("quai de la fosse nantes");
+        assertEquals("street", fosse.get(0).type());
+        assertEquals("Quai de la Fosse, 44000 Nantes", fosse.get(0).label());
+        assertTrue(fosse.stream().anyMatch(r -> r.type().equals("poi")), "le POI reste propose");
+
+        AddressResult canebiere = first("la canebiere marseille");
+        assertEquals("street", canebiere.type());
+        assertEquals("Voie la canebiere, 13001 Marseille 1er Arrondissement", canebiere.label());
+        assertEquals("3 Voie la canebiere, 13001 Marseille 1er Arrondissement",
+                first("3 la canebiere marseille").label());
+        // Un POI dont le nom ne fait que CONTENIR celui de la voie n'est pas concerne.
+        assertEquals("poi", first("carrefour market").type());
+    }
+
+    /**
+     * Une commune nommee exactement echappe a la distance a proportion de sa taille : un village homonyme d'un nom
+     * commun ne passe plus devant le POI voisin, mais sans position (ou pour une grande ville) il reste trouve.
+     */
+    @Test
+    void smallMunicipalityNamedLikeACategoryDoesNotBeatTheNearbyPoi() {
+        AddressResult near = searchNearRennes("hopital").get(0);
+        assertEquals("poi", near.type());
+        assertEquals("Hôpital Pontchaillou", near.name());
+        assertEquals("57490 L'Hôpital", first("l'hopital").label(), "sans position : la commune");
     }
 
     @Test
@@ -389,7 +444,7 @@ class GeoSearchTest {
     void irrelevantOrAnonymousObjectsAreNotIndexed() {
         assertTrue(search("republique").isEmpty());
         assertTrue(search("banc").stream().noneMatch(r -> r.type().equals("poi")));
-        assertEquals(12, service.poiCount());
+        assertEquals(15, service.poiCount());
     }
 
     @Test

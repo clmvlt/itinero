@@ -89,6 +89,19 @@ final class GeoText {
         return tokens;
     }
 
+    /**
+     * Article elide colle au mot, apostrophe omise : "dantrain" pour "d'antrain", "lhopital" pour "l'hopital". La
+     * recherche approchee ne le rattrape pas (elle exige la meme premiere lettre). Renvoie la forme indexee du mot sans
+     * son article, ou null si le mot ne ressemble pas a une elision (au moins 5 lettres, "d" ou "l" puis voyelle ou h).
+     * Une fausse elision ("lorient" -> "orient") ne coute qu'une alternative de moindre qualite au classement.
+     */
+    static String elided(String token) {
+        if (token.length() < 5 || hasDigit(token) || (token.charAt(0) != 'd' && token.charAt(0) != 'l')) {
+            return null;
+        }
+        return "aeiouyh".indexOf(token.charAt(1)) >= 0 ? canonical(token.substring(1)) : null;
+    }
+
     static boolean isStopWord(String token) {
         return STOP_WORDS.contains(token);
     }

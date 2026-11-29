@@ -115,7 +115,8 @@ class GeocodingRelevanceTest {
         c.add(Case.top1("rue de la paix paris", "street", "Rue de la Paix"));
         c.add(Case.top1("rue du faubourg saint honore paris", "street", "Rue du Faubourg Saint-Honoré"));
         c.add(Case.top3("rue de la republique lyon", "street", "Rue de la République, 6900"));
-        // La BAN nomme la voie « Voie la canebiere » : on attend le nom, pas l'article.
+        // La BAN nomme la voie « Voie la canebiere » : on attend le nom, pas l'article. Top 3 : un POI nomme
+        // « Marseille Canebiere » contient les deux mots de la requete et passe legitimement devant.
         c.add(Case.top3("la canebiere marseille", "street", "canebiere, 13001"));
         c.add(Case.top1("rue sainte catherine bordeaux", "street", "Rue Sainte-Catherine"));
         c.add(Case.top3("place du capitole toulouse", "street", "Place du Capitole"));
