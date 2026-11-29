@@ -28,23 +28,23 @@ public class StatusRegistry {
 
     private final long startedAtMillis = System.currentTimeMillis();
     private final Map<String, ComponentInfo> components = new ConcurrentHashMap<>();
-    private final List<String> componentOrder = new CopyOnWriteArrayList<>();
+    /**
+     * Ordre d'apparition, pour un affichage stable. {@code addIfAbsent} est atomique : l'ancien
+     * {@code if (!contains) add} pouvait inscrire deux fois le meme nom (deux threads au meme instant).
+     */
+    private final CopyOnWriteArrayList<String> componentOrder = new CopyOnWriteArrayList<>();
     private final Map<String, DownloadInfo> downloads = new ConcurrentHashMap<>();
-    private final List<String> downloadOrder = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<String> downloadOrder = new CopyOnWriteArrayList<>();
     private volatile DataUpdateInfo lastDataUpdate;
 
     public void setComponent(String name, ComponentState state, String detail) {
         components.put(name, new ComponentInfo(name, state, detail, System.currentTimeMillis()));
-        if (!componentOrder.contains(name)) {
-            componentOrder.add(name);
-        }
+        componentOrder.addIfAbsent(name);
     }
 
     public void updateDownload(String name, long downloadedBytes, long totalBytes, boolean done) {
         downloads.put(name, new DownloadInfo(name, downloadedBytes, totalBytes, done));
-        if (!downloadOrder.contains(name)) {
-            downloadOrder.add(name);
-        }
+        downloadOrder.addIfAbsent(name);
     }
 
     public void setDataUpdate(DataUpdateInfo info) {

@@ -21,9 +21,9 @@ class VisitSpecTest {
     @Test
     void generatedIdsNeverCollideWithClientIds() {
         // Avant : la 2e visite recevait "v1", deja pris par la 1re -> 400 « identifiant duplique » incomprehensible.
-        List<OptimizationService.VisitSpec> specs = OptimizationService.toSpecs(
+        List<VisitSpec> specs = VisitSpec.of(
                 List.of(visit("v1"), visit(null), visit(null)), List.of());
-        List<String> ids = specs.stream().map(OptimizationService.VisitSpec::id).toList();
+        List<String> ids = specs.stream().map(VisitSpec::id).toList();
         assertEquals(3, new HashSet<>(ids).size(), ids.toString());
         assertEquals("v1", ids.get(0));
         assertEquals("v1~2", ids.get(1));
@@ -33,10 +33,10 @@ class VisitSpecTest {
     @Test
     void generatedShipmentEndpointIdsAvoidClientIds() {
         ShipmentDto shipment = new ShipmentDto(null, null, visit(null), visit(null));
-        List<OptimizationService.VisitSpec> specs = OptimizationService.toSpecs(
+        List<VisitSpec> specs = VisitSpec.of(
                 List.of(visit("s0-pickup")), List.of(shipment));
         assertEquals(List.of("s0-pickup", "s0-pickup~2", "s0-delivery"),
-                specs.stream().map(OptimizationService.VisitSpec::id).toList());
+                specs.stream().map(VisitSpec::id).toList());
         assertEquals("s0-delivery", specs.get(1).pairedId());
         assertEquals("s0-pickup~2", specs.get(2).pairedId());
     }
@@ -44,7 +44,7 @@ class VisitSpecTest {
     @Test
     void duplicateClientIdsAreRejected() {
         InvalidRequestException e = assertThrows(InvalidRequestException.class,
-                () -> OptimizationService.toSpecs(List.of(visit("a"), visit("a")), List.of()));
+                () -> VisitSpec.of(List.of(visit("a"), visit("a")), List.of()));
         assertEquals("Identifiant de point duplique : 'a'. Chaque visite et chaque extremite de mission doit avoir "
                 + "un identifiant unique.", e.getMessage());
     }

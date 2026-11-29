@@ -3,12 +3,13 @@ package bzh.stackbzh.org.data;
 import bzh.stackbzh.org.common.DataPaths;
 import bzh.stackbzh.org.data.DataDownloadService.DownloadResult;
 import bzh.stackbzh.org.geocoding.AddressSearchService;
+import bzh.stackbzh.org.geocoding.GeocodingProperties;
 import bzh.stackbzh.org.routing.RoutingEngine;
+import bzh.stackbzh.org.routing.RoutingProperties;
 import bzh.stackbzh.org.status.ComponentState;
 import bzh.stackbzh.org.status.StatusRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
@@ -36,21 +37,18 @@ public class DataBootstrap {
     private final StatusRegistry status;
 
     public DataBootstrap(
-            @Value("${app.data.auto-download}") boolean autoDownload,
-            @Value("${app.routing.osm-file}") String osmFile,
-            @Value("${app.routing.osm-url}") String osmUrl,
-            @Value("${app.routing.graph-cache}") String graphCache,
-            @Value("${app.geocoding.ban-file}") String banFile,
-            @Value("${app.geocoding.ban-url}") String banUrl,
+            DataProperties data,
+            RoutingProperties routing,
+            GeocodingProperties geocoding,
             AddressSearchService addressSearchService,
             DataDownloadService downloadService,
             StatusRegistry status) {
-        this.autoDownload = autoDownload;
-        this.osmFile = osmFile;
-        this.osmUrl = osmUrl;
-        this.graphCache = graphCache;
-        this.banFile = banFile;
-        this.banUrl = banUrl;
+        this.autoDownload = data.autoDownload();
+        this.osmFile = routing.osmFile();
+        this.osmUrl = routing.osmUrl();
+        this.graphCache = routing.graphCache();
+        this.banFile = geocoding.banFile();
+        this.banUrl = geocoding.banUrl();
         this.addressSearchService = addressSearchService;
         this.downloadService = downloadService;
         this.status = status;

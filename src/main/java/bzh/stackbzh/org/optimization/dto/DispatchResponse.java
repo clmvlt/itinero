@@ -62,12 +62,12 @@ public record DispatchResponse(
         @Schema(description = "Une entree par vehicule, dans l'ordre `vehicle-0` .. `vehicle-<K-1>`. Chaque "
                 + "tournee est deja ordonnee (ordre optimal de passage) et couvre une zone geographique "
                 + "coherente. Une tournee peut etre vide (aucun arret) s'il y a plus de vehicules que de points.")
-        List<OptimizeResponse.RouteDto> routes,
+        List<RouteDto> routes,
         @Schema(description = "Visites EXCLUES car non rattachables au reseau routier (`UNROUTABLE`), trop "
                 + "eloignees de toute route (`TOO_FAR`), ou parce que l'autre extremite de leur mission l'etait "
                 + "(`PAIRED_POINT_SKIPPED` : une mission est ecartee en entier ou pas du tout). Elles ne figurent "
                 + "dans AUCUNE tournee. Le client DOIT verifier ce tableau.")
-        List<OptimizeResponse.SkippedVisitDto> skippedVisits) {
+        List<SkippedVisitDto> skippedVisits) {
 
     @Schema(description = "Equilibre des durees entre les tournees utilisees. Toutes les valeurs sont en secondes et "
             + "portent sur `routes[].durationSeconds` (conduite + service + attente). Zeros si aucune tournee "

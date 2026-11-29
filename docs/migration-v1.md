@@ -90,3 +90,11 @@ Inchangés, à la racine : `/` (tableau de bord), `/status`, `/actuator/*`, `/sw
 5. Retirer `includeGeometry` des requêtes `/optimize` (utiliser `geometryFormat`).
 6. Gérer le 429 (attendre `Retry-After` puis réessayer).
 7. Vérifier `capacityViolations` à côté de `timeWindowViolations` et `pairingViolations` si des capacités sont utilisées.
+
+## 8. Au premier déploiement
+
+- **Java 21** sur le serveur (Spring Boot 4.1, Timefold 2.8).
+- L'index de recherche change de format (texte Unicode : `ß`, `ø`, `ł`... ne coupent plus les mots) : au premier
+  démarrage, les index d'adresses puis de points d'intérêt sont **reconstruits** (~7 min + ~5 min). Pendant ce temps,
+  `/v1/geocoding/search` répond 503 ; le routing et l'optimisation ne sont pas concernés.
+- `max-matrix-points` vaut désormais 300 par défaut (`APP_MAX_MATRIX_POINTS` pour le relever).

@@ -1,12 +1,12 @@
 package bzh.stackbzh.org.notification;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -91,7 +91,12 @@ public class DiscordNotifier {
             });
     private final Map<String, Long> lastSent = new ConcurrentHashMap<>();
 
-    public DiscordNotifier(@Value("${app.notifications.discord-webhook-url:}") String webhookUrl) {
+    @Autowired
+    public DiscordNotifier(NotificationProperties properties) {
+        this(properties.discordWebhookUrl());
+    }
+
+    public DiscordNotifier(String webhookUrl) {
         this.webhookUrl = webhookUrl == null ? "" : webhookUrl.trim();
         if (this.webhookUrl.isEmpty()) {
             log.warn("Notifications Discord DESACTIVEES (app.notifications.discord-webhook-url vide)");

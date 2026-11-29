@@ -16,6 +16,15 @@ class GeoTextTest {
     }
 
     @Test
+    void lettersWithoutDecompositionAreFoldedInsteadOfSplittingTheWord() {
+        assertEquals(List.of("strasse"), GeoText.rawTokens("Straße"));
+        assertEquals(List.of("oresund"), GeoText.rawTokens("Øresund"));
+        assertEquals(List.of("lodz"), GeoText.rawTokens("Łódź"));
+        assertEquals(List.of("fief", "2"), GeoText.rawTokens("ﬁef ²"));
+        assertEquals(List.of("ile", "de", "re"), GeoText.rawTokens("Île-de-Ré"));
+    }
+
+    @Test
     void tokensSplitOnAnyPunctuationIncludingTypographicApostrophe() {
         assertEquals(List.of("rue", "d", "alsace"), GeoText.rawTokens("Rue d'Alsace"));
         assertEquals(List.of("rue", "d", "alsace"), GeoText.rawTokens("Rue d’Alsace"));

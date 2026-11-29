@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.data;
 
+import bzh.stackbzh.org.common.Zones;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,7 +23,7 @@ public class DataUpdateScheduler {
         this.updateService = updateService;
     }
 
-    @Scheduled(cron = "${app.data.update-cron}", zone = "Europe/Paris")
+    @Scheduled(cron = "${app.data.update-cron}", zone = Zones.PARIS_ID)
     public void updateData() {
         log.info("Declenchement planifie de la mise a jour des donnees.");
         updateService.run(UpdateTrigger.SCHEDULED);

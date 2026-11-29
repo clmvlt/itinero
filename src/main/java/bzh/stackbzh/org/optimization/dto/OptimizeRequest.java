@@ -3,12 +3,12 @@ package bzh.stackbzh.org.optimization.dto;
 import bzh.stackbzh.org.routing.dto.Coordinate;
 import bzh.stackbzh.org.routing.dto.GeometryFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -84,27 +84,16 @@ public record OptimizeRequest(
                 + "les deux arrets sont sur le MEME vehicule et que le chargement passe AVANT l'enlevement. "
                 + "Peuvent etre melangees librement avec `visits`. Omises = comportement historique, a l'identique.",
                 nullable = true)
-        @Size(max = 500) List<@Valid ShipmentDto> shipments) {
+        @Size(max = 500) List<@Valid ShipmentDto> shipments) implements RoutingProblemRequest {
 
+    @Override
     public int resolvedVehicleCount() {
         return vehicleCount == null || vehicleCount < 1 ? 1 : vehicleCount;
-    }
-
-    public List<VisitDto> resolvedVisits() {
-        return visits != null ? visits : List.of();
-    }
-
-    public List<ShipmentDto> resolvedShipments() {
-        return shipments != null ? shipments : List.of();
     }
 
     @AssertTrue(message = "la requete doit contenir au moins une visite ou une mission (visits ou shipments)")
     @Schema(hidden = true)
     public boolean isNotEmpty() {
-        return !resolvedVisits().isEmpty() || !resolvedShipments().isEmpty();
-    }
-
-    public GeometryFormat resolvedGeometryFormat() {
-        return geometryFormat != null ? geometryFormat : GeometryFormat.POINTS;
+        return hasAnyPoint();
     }
 }

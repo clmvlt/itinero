@@ -1,10 +1,10 @@
 package bzh.stackbzh.org.data;
 
-import bzh.stackbzh.org.status.DataUpdateState;
 import bzh.stackbzh.org.data.DataUpdateReport.DatasetResult;
 import bzh.stackbzh.org.data.DataUpdateReport.Outcome;
 import bzh.stackbzh.org.data.DataUpdateReport.Snapshot;
 import bzh.stackbzh.org.notification.DiscordNotifier;
+import bzh.stackbzh.org.status.DataUpdateState;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -30,7 +30,7 @@ class DataUpdateReportTest {
     }
 
     private static DataUpdateReport report(UpdateTrigger trigger) {
-        return new DataUpdateReport(trigger, Instant.parse("2026-09-13T06:00:00Z"), "srv-ors-01", "itinero", 4242);
+        return new DataUpdateReport(trigger, Instant.parse("2026-09-13T06:00:00Z"), new Machine("srv-ors-01", "itinero", 4242));
     }
 
     private static DatasetResult banUpToDate() {

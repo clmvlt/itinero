@@ -11,7 +11,6 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -45,10 +44,9 @@ public class OptimizationController {
     private final OptimizationService service;
     private final ConcurrencyLimiter solverLimiter;
 
-    public OptimizationController(OptimizationService service,
-                                  @Value("${app.optimization.max-concurrent-solves:4}") int maxConcurrentSolves) {
+    public OptimizationController(OptimizationService service, OptimizationProperties properties) {
         this.service = service;
-        this.solverLimiter = new ConcurrencyLimiter("optimisation(s)", maxConcurrentSolves);
+        this.solverLimiter = new ConcurrencyLimiter("optimisation(s)", properties.maxConcurrentSolves());
     }
 
     @PostMapping("/optimize")

@@ -100,8 +100,8 @@ final class GeoQuery {
     }
 
     /**
-     * Repere le numero de voie : en tete ("12 bis rue...") ou en fin ("rue du bocage 12"). En fin, il doit etre le
-     * seul nombre, pour ne pas prendre "1945" de "rue du 8 mai 1945" pour un numero.
+     * Repere le numero de voie : en tete ("12 bis rue...") ou en fin ("rue du bocage 12", "rue du bocage 12 bis"). En
+     * fin, il doit etre le seul nombre, pour ne pas prendre "1945" de "rue du 8 mai 1945" pour un numero.
      *
      * @return indices [debut, fin[ des jetons du numero, ou null
      */
@@ -118,7 +118,17 @@ final class GeoQuery {
         }
         String last = raw.get(raw.size() - 1);
         boolean onlyNumber = raw.stream().filter(GeoText::hasDigit).count() == 1;
-        return onlyNumber && NUMBER.matcher(last).matches() ? new int[]{raw.size() - 1, raw.size()} : null;
+        if (!onlyNumber) {
+            return null;
+        }
+        if (NUMBER.matcher(last).matches()) {
+            return new int[]{raw.size() - 1, raw.size()};
+        }
+        // Indice de repetition en second mot : "rue du bocage 12 bis" (avant, "bis" restait un mot de la voie).
+        String beforeLast = raw.get(raw.size() - 2);
+        boolean repetition = raw.size() > 2 && beforeLast.chars().allMatch(Character::isDigit)
+                && NUMBER.matcher(beforeLast).matches() && REPETITION.matcher(last).matches();
+        return repetition ? new int[]{raw.size() - 2, raw.size()} : null;
     }
 
     boolean isEmpty() {

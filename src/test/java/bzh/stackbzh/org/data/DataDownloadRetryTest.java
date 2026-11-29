@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.data;
 
+import bzh.stackbzh.org.common.Errors;
 import bzh.stackbzh.org.data.DataDownloadService.DataDownloadException;
 import bzh.stackbzh.org.data.DataDownloadService.DownloadResult;
 import bzh.stackbzh.org.status.StatusRegistry;
@@ -79,7 +80,8 @@ class DataDownloadRetryTest {
 
     /** Service configure pour des tests rapides : 3 tentatives, 1 s d'attente entre deux. */
     private DataDownloadService service() {
-        return new DataDownloadService(new StatusRegistry(), 3, 1, 10);
+        return new DataDownloadService(new StatusRegistry(),
+                new DataProperties(true, "0 0 8 * * SUN", true, new DataProperties.Download(3, 1, 10)));
     }
 
     @Test
@@ -99,7 +101,7 @@ class DataDownloadRetryTest {
         assertFalse(Files.exists(dir.resolve("file.bin.part")), "le fichier temporaire doit etre resorbe");
         // La convention de version (mtime = date de publication) reste respectee apres une reprise.
         assertEquals(PUBLISHED, result.remoteLastModified());
-        assertEquals(PUBLISHED, DataDownloadService.localVersion(target));
+        assertEquals(PUBLISHED, DataFiles.localVersion(target));
     }
 
     @Test
@@ -215,7 +217,7 @@ class DataDownloadRetryTest {
         server = new FakeServer((request, out, attempt) -> sendFile(request, out, V1, "\"v1\"", -1));
         DownloadResult result = service().download(server.url(), dir.resolve("file.bin"), false);
         assertEquals(PUBLISHED, result.remoteLastModified());
-        assertTrue(!PUBLISHED.equals(DataDownloadService.localVersion(result.target())));
+        assertTrue(!PUBLISHED.equals(DataFiles.localVersion(result.target())));
     }
 
     private static void sleepQuietly(long millis) {
@@ -232,14 +234,14 @@ class DataDownloadRetryTest {
         Exception cause = new IOException("Connection reset");
         Exception wrapper = new IllegalStateException("lecture interrompue", cause);
 
-        String described = DataDownloadService.describe(wrapper);
+        String described = Errors.describe(wrapper);
 
         assertTrue(described.contains("lecture interrompue"), described);
         assertTrue(described.contains("Connection reset"), described);
-        assertEquals("cause inconnue", DataDownloadService.describe(null));
+        assertEquals("cause inconnue", Errors.describe(null));
         // Une cause deja citee dans le message parent n'est pas repetee.
         assertEquals("DataDownloadException: echec : Connection reset",
-                DataDownloadService.describe(new DataDownloadException("echec : Connection reset", cause)));
+                Errors.describe(new DataDownloadException("echec : Connection reset", cause)));
     }
 
     /**

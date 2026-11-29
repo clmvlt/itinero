@@ -1,17 +1,19 @@
 package bzh.stackbzh.org.status;
 
 import bzh.stackbzh.org.common.DataPaths;
-import bzh.stackbzh.org.data.DataDownloadService;
-import bzh.stackbzh.org.data.DataUpdateReport;
+import bzh.stackbzh.org.common.Zones;
+import bzh.stackbzh.org.data.DataFiles;
+import bzh.stackbzh.org.data.DataProperties;
 import bzh.stackbzh.org.geocoding.AddressSearchService;
+import bzh.stackbzh.org.geocoding.GeocodingProperties;
 import bzh.stackbzh.org.routing.RoutingEngine;
+import bzh.stackbzh.org.routing.RoutingProperties;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.info.BuildProperties;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -49,26 +51,21 @@ public class StatusController {
 
     public StatusController(StatusRegistry registry, RoutingEngine routingEngine,
                             AddressSearchService addressSearchService,
-                            @Value("${app.routing.osm-file}") String osmFile,
-                            @Value("${app.routing.graph-cache}") String graphCache,
-                            @Value("${app.geocoding.ban-file}") String banFile,
-                            @Value("${app.geocoding.index-dir}") String indexDir,
-                            @Value("${app.geocoding.poi.index-dir:data/poi-index}") String poiIndexDir,
-                            @Value("${app.data.auto-download}") boolean autoDownload,
-                            @Value("${app.data.update-on-start:true}") boolean updateOnStart,
-                            @Value("${app.data.update-cron}") String updateCron,
+                            RoutingProperties routing,
+                            GeocodingProperties geocoding,
+                            DataProperties data,
                             ObjectProvider<BuildProperties> buildProperties) {
         this.registry = registry;
         this.routingEngine = routingEngine;
         this.addressSearchService = addressSearchService;
-        this.osmFile = osmFile;
-        this.graphCache = graphCache;
-        this.banFile = banFile;
-        this.indexDir = indexDir;
-        this.poiIndexDir = poiIndexDir;
-        this.autoDownload = autoDownload;
-        this.updateOnStart = updateOnStart;
-        this.updateCron = updateCron;
+        this.osmFile = routing.osmFile();
+        this.graphCache = routing.graphCache();
+        this.banFile = geocoding.banFile();
+        this.indexDir = geocoding.indexDir();
+        this.poiIndexDir = geocoding.poi().indexDir();
+        this.autoDownload = data.autoDownload();
+        this.updateOnStart = data.updateOnStart();
+        this.updateCron = data.updateCron();
         BuildProperties build = buildProperties.getIfAvailable();
         this.version = build != null ? build.getVersion() : "dev";
     }
@@ -136,7 +133,7 @@ public class StatusController {
             return null;
         }
         try {
-            ZonedDateTime next = CronExpression.parse(updateCron).next(ZonedDateTime.now(DataUpdateReport.ZONE));
+            ZonedDateTime next = CronExpression.parse(updateCron).next(ZonedDateTime.now(Zones.PARIS));
             return next == null ? null : next.toInstant().toEpochMilli();
         } catch (Exception e) {
             return null;
@@ -171,7 +168,7 @@ public class StatusController {
     private static DataFileDto dataFile(String label, String path) {
         Path p = Path.of(path);
         boolean present = Files.isRegularFile(p);
-        long size = present ? DataDownloadService.sizeQuietly(p) : -1;
+        long size = present ? DataFiles.sizeQuietly(p) : -1;
         return new DataFileDto(label, fileName(p), present, size);
     }
 

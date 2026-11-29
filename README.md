@@ -222,8 +222,10 @@ qui n'est **pas versionné**. Options : `--no-build`, `--with-tests`, `--no-rest
 
 - L'**optimisation s'appuie sur le routing** (matrice de temps réels). Si le routing est
   indisponible, `/optimize` renvoie 503.
-- GraphHopper Core n'a pas d'API matrice : elle est calculée par routage pair-à-pair,
-  rendu rapide par les *Contraction Hierarchies*.
+- GraphHopper Core n'a pas d'API matrice : elle est calculée sur le graphe (un rattachement
+  par point, un graphe de requête commun, un calcul *Contraction Hierarchies* par case, en parallèle).
+- Configuration validée au démarrage : une valeur hors bornes (ex. `APP_MAX_MATRIX_POINTS=1`)
+  empêche l'application de démarrer, avec un message nommant la clé.
 - Le chargement lourd (graphe, index) est **asynchrone** : le serveur répond tout de suite
   et publie son avancement dans `/status`.
 - Erreurs au format RFC 7807 (`application/problem+json`) : indisponibilité → 503,

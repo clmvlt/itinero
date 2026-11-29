@@ -1,11 +1,11 @@
 package bzh.stackbzh.org.data;
 
-import bzh.stackbzh.org.status.DataUpdateState;
 import bzh.stackbzh.org.data.DataDownloadService.DownloadResult;
 import bzh.stackbzh.org.data.DataDownloadService.RemoteInfo;
 import bzh.stackbzh.org.geocoding.AddressSearchService;
 import bzh.stackbzh.org.notification.DiscordNotifier;
 import bzh.stackbzh.org.routing.RoutingEngine;
+import bzh.stackbzh.org.status.DataUpdateState;
 import bzh.stackbzh.org.status.StatusRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -100,7 +100,7 @@ class DataUpdateServiceTest {
         service.run(UpdateTrigger.SCHEDULED);
         verify(downloads).download(BAN_URL, ban, false); // jamais tamponne par le telechargement lui-meme
         verify(search).reload();
-        assertEquals(PUBLISHED, DataDownloadService.localVersion(ban));
+        assertEquals(PUBLISHED, DataFiles.localVersion(ban));
         assertEquals(DataUpdateState.SUCCESS, status.lastDataUpdate().state());
     }
 
@@ -117,7 +117,7 @@ class DataUpdateServiceTest {
         assertTrue(status.lastDataUpdate().summary().contains("ancienne version conservee"),
                 status.lastDataUpdate().summary());
         assertTrue(status.lastDataUpdate().summary().contains("nom_voie"), status.lastDataUpdate().summary());
-        assertEquals(OLD, DataDownloadService.localVersion(ban), "le fichier garde la date de l'ancienne version");
+        assertEquals(OLD, DataFiles.localVersion(ban), "le fichier garde la date de l'ancienne version");
         verify(notifier).notify(any(), any(), eq(DiscordNotifier.Level.WARNING));
     }
 
@@ -130,7 +130,7 @@ class DataUpdateServiceTest {
 
         assertEquals(DataUpdateState.PARTIAL, status.lastDataUpdate().state());
         assertTrue(status.lastDataUpdate().summary().contains("moteur indisponible"));
-        assertEquals(OLD, DataDownloadService.localVersion(osm));
+        assertEquals(OLD, DataFiles.localVersion(osm));
         verify(search, never()).rebuildPoiIndex();
     }
 
@@ -144,7 +144,7 @@ class DataUpdateServiceTest {
 
         verify(routing).reload(true);
         assertEquals(DataUpdateState.PARTIAL, status.lastDataUpdate().state(), "orange : le graphe est a jour, pas les POI");
-        assertEquals(PUBLISHED, DataDownloadService.localVersion(osm), "le graphe, couteux, n'est pas refait");
+        assertEquals(PUBLISHED, DataFiles.localVersion(osm), "le graphe, couteux, n'est pas refait");
         verify(notifier).notify(any(), contains("points d'interet"), eq(DiscordNotifier.Level.WARNING));
     }
 

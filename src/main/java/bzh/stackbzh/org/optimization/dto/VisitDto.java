@@ -53,10 +53,6 @@ public record VisitDto(
         return serviceDurationSeconds != null ? Math.max(0, serviceDurationSeconds) : 0;
     }
 
-    public boolean hasTimeWindow() {
-        return timeWindowStart != null || timeWindowEnd != null;
-    }
-
     @AssertTrue(message = "timeWindowStart doit etre anterieur ou egal a timeWindowEnd")
     @Schema(hidden = true)
     public boolean isTimeWindowValid() {

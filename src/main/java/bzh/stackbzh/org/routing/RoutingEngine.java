@@ -35,7 +35,7 @@ import com.graphhopper.util.exceptions.PointOutOfBoundsException;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -86,13 +86,14 @@ public class RoutingEngine {
     /** Graphe en service ; null = pas de donnees, construction en cours ou echec. */
     private volatile LoadedGraph current;
 
-    public RoutingEngine(
-            @Value("${app.routing.osm-file}") String osmFile,
-            @Value("${app.routing.graph-cache}") String graphCache,
-            @Value("${app.routing.profile}") String profile,
-            @Value("${app.routing.use-ch}") boolean useCh,
-            @Value("${app.routing.max-snap-distance-meters:1000}") double maxSnapDistanceMeters,
-            StatusRegistry status) {
+    @Autowired
+    public RoutingEngine(RoutingProperties properties, StatusRegistry status) {
+        this(properties.osmFile(), properties.graphCache(), properties.profile(), properties.useCh(),
+                properties.maxSnapDistanceMeters(), status);
+    }
+
+    public RoutingEngine(String osmFile, String graphCache, String profile, boolean useCh,
+                         double maxSnapDistanceMeters, StatusRegistry status) {
         this.osmFile = osmFile;
         this.graphCache = graphCache;
         this.profile = profile;

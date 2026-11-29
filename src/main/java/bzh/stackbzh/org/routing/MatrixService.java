@@ -4,7 +4,6 @@ import bzh.stackbzh.org.common.InvalidRequestException;
 import io.micrometer.core.instrument.Metrics;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -25,9 +24,11 @@ public class MatrixService {
     private final ForkJoinPool pool;
 
     @Autowired
-    public MatrixService(RoutingEngine engine,
-                         @Value("${app.routing.max-matrix-points:300}") int maxPoints,
-                         @Value("${app.routing.matrix-threads:0}") int threads) {
+    public MatrixService(RoutingEngine engine, RoutingProperties properties) {
+        this(engine, properties.maxMatrixPoints(), properties.matrixThreads());
+    }
+
+    public MatrixService(RoutingEngine engine, int maxPoints, int threads) {
         this.engine = engine;
         this.maxPoints = maxPoints;
         int parallelism = threads > 0 ? threads : Runtime.getRuntime().availableProcessors();

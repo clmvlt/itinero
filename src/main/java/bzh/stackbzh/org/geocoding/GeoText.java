@@ -17,7 +17,18 @@ import java.util.regex.Pattern;
 final class GeoText {
 
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
-    private static final Pattern SEPARATORS = Pattern.compile("[^\\p{Alnum}]+");
+    /**
+     * Tout ce qui n'est ni lettre ni chiffre, au sens Unicode. Avant : {@code \p{Alnum}}, ASCII seulement, si bien
+     * qu'une lettre sans decomposition ({@code ß}, {@code ø}, {@code ł}) coupait le mot en deux ("Straße" -> "stra e").
+     */
+    private static final Pattern SEPARATORS = Pattern.compile("[^\\p{IsAlphabetic}\\p{IsDigit}]+");
+
+    /**
+     * Lettres que la decomposition Unicode ne ramene pas a une lettre de base (ligatures, lettres barrees), et leur
+     * forme usuelle au clavier : "Straße" se cherche "strasse", "Øresund" "oresund".
+     */
+    private static final Map<Character, String> FOLDINGS = Map.of(
+            'œ', "oe", 'æ', "ae", 'ß', "ss", 'ø', "o", 'ł', "l", 'đ', "d", 'ð', "d", 'þ', "th", 'ı', "i");
 
     /** Mots vides : ni indexes ni exiges a la recherche ("rue bocage" trouve "Rue du Bocage"). */
     private static final Set<String> STOP_WORDS = Set.of(
@@ -40,10 +51,28 @@ final class GeoText {
     private GeoText() {
     }
 
-    /** Minuscules, sans accents ; les ligatures (sans decomposition Unicode) sont developpees. */
+    /**
+     * Minuscules, sans accents ; ligatures et lettres barrees developpees ({@link #FOLDINGS}) ; formes de compatibilite
+     * ramenees a leur forme simple par NFKD (exposants "²" -> "2", ligature typographique "ﬁ" -> "fi", "º" -> "o").
+     */
     static String normalize(String s) {
-        String lower = s.toLowerCase(Locale.ROOT).replace("œ", "oe").replace("æ", "ae");
-        return MARKS.matcher(Normalizer.normalize(lower, Normalizer.Form.NFD)).replaceAll("");
+        String lower = s.toLowerCase(Locale.ROOT);
+        StringBuilder folded = null;
+        for (int i = 0; i < lower.length(); i++) {
+            String replacement = FOLDINGS.get(lower.charAt(i));
+            if (replacement != null && folded == null) {
+                folded = new StringBuilder(lower.length() + 4).append(lower, 0, i);
+            }
+            if (folded != null) {
+                if (replacement != null) {
+                    folded.append(replacement);
+                } else {
+                    folded.append(lower.charAt(i));
+                }
+            }
+        }
+        String text = folded != null ? folded.toString() : lower;
+        return MARKS.matcher(Normalizer.normalize(text, Normalizer.Form.NFKD)).replaceAll("");
     }
 
     /** Jetons bruts dans l'ordre du texte : normalises, mais mots vides et abreviations conserves. */

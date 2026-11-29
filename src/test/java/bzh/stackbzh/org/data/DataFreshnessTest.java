@@ -40,36 +40,36 @@ class DataFreshnessTest {
 
     @Test
     void fichierAbsentJamaisAJour() {
-        assertFalse(DataDownloadService.isUpToDate(dir.resolve("absent.pbf"), remote(PUBLISHED, 10)));
+        assertFalse(DataFiles.isUpToDate(dir.resolve("absent.pbf"), remote(PUBLISHED, 10)));
     }
 
     @Test
     void memeDateDePublicationEstAJour() throws IOException {
         Path file = localFile(100, PUBLISHED);
-        assertTrue(DataDownloadService.isUpToDate(file, remote(PUBLISHED, 100)));
+        assertTrue(DataFiles.isUpToDate(file, remote(PUBLISHED, 100)));
         // Comparaison a la seconde (les dates HTTP n'ont pas de millisecondes).
-        assertTrue(DataDownloadService.isUpToDate(file, remote(PUBLISHED.plusMillis(500), 100)));
+        assertTrue(DataFiles.isUpToDate(file, remote(PUBLISHED.plusMillis(500), 100)));
     }
 
     @Test
     void publicationDistantePlusAnciennePasDeTelechargement() throws IOException {
         // Fichier depose a la main (mtime = date de copie, posterieure a la publication) : conserve.
         Path file = localFile(100, PUBLISHED);
-        assertTrue(DataDownloadService.isUpToDate(file, remote(PUBLISHED.minusSeconds(3600), 999)));
+        assertTrue(DataFiles.isUpToDate(file, remote(PUBLISHED.minusSeconds(3600), 999)));
     }
 
     @Test
     void publicationDistantePlusRecenteDeclencheLaMiseAJour() throws IOException {
         Path file = localFile(100, PUBLISHED);
-        assertFalse(DataDownloadService.isUpToDate(file, remote(PUBLISHED.plusSeconds(1), 100)));
+        assertFalse(DataFiles.isUpToDate(file, remote(PUBLISHED.plusSeconds(1), 100)));
     }
 
     @Test
     void sansLastModifiedOnCompareLaTaille() throws IOException {
         Path file = localFile(100, PUBLISHED);
-        assertTrue(DataDownloadService.isUpToDate(file, remote(null, 100)));
-        assertFalse(DataDownloadService.isUpToDate(file, remote(null, 101)));
-        assertFalse(DataDownloadService.isUpToDate(file, remote(null, -1)));
+        assertTrue(DataFiles.isUpToDate(file, remote(null, 100)));
+        assertFalse(DataFiles.isUpToDate(file, remote(null, 101)));
+        assertFalse(DataFiles.isUpToDate(file, remote(null, -1)));
     }
 
     @Test
@@ -81,7 +81,7 @@ class DataFreshnessTest {
 
     @Test
     void parseDateHttp() {
-        assertEquals(PUBLISHED, DataDownloadService.parseHttpDate("Thu, 10 Sep 2026 03:17:11 GMT"));
-        assertNull(DataDownloadService.parseHttpDate("n/a"));
+        assertEquals(PUBLISHED, DataFiles.parseHttpDate("Thu, 10 Sep 2026 03:17:11 GMT"));
+        assertNull(DataFiles.parseHttpDate("n/a"));
     }
 }

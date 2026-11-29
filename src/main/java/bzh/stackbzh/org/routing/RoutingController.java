@@ -14,7 +14,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -36,8 +36,12 @@ public class RoutingController {
     private final MatrixService matrixService;
     private final ConcurrencyLimiter matrixLimiter;
 
-    public RoutingController(RoutingEngine engine, MatrixService matrixService,
-                             @Value("${app.routing.max-concurrent-matrices:4}") int maxConcurrentMatrices) {
+    @Autowired
+    public RoutingController(RoutingEngine engine, MatrixService matrixService, RoutingProperties properties) {
+        this(engine, matrixService, properties.maxConcurrentMatrices());
+    }
+
+    public RoutingController(RoutingEngine engine, MatrixService matrixService, int maxConcurrentMatrices) {
         this.engine = engine;
         this.matrixService = matrixService;
         this.matrixLimiter = new ConcurrencyLimiter("calcul(s) de matrice", maxConcurrentMatrices);

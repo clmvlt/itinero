@@ -52,7 +52,7 @@ record GeoEntry(GeoKind kind, String name, String houseNumber, String street, St
      * A incrementer a chaque changement de schema : un index d'une autre version (y compris l'ancien format sans
      * version) est reconstruit au demarrage au lieu de renvoyer silencieusement des resultats vides.
      */
-    static final String SCHEMA_VERSION = "2";
+    static final String SCHEMA_VERSION = "3"; // 3 : GeoText Unicode (lettres non ASCII, NFKD)
     private static final String COMMIT_SCHEMA_KEY = "geoSchema";
 
     /** Frequences sans positions : la recherche n'utilise pas de requete de phrase, l'index est bien plus petit. */

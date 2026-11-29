@@ -6,7 +6,6 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -22,12 +21,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -64,7 +59,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *       disque insuffisant, verifie <i>avant</i> d'ecrire a partir de la taille annoncee ;</li>
  *   <li><b>verification de completude</b> : un transfert plus court que la taille annoncee est une
  *       erreur (fichier tronque) et non un succes silencieux ;</li>
- *   <li><b>messages parlants</b> : toute erreur est rendue via {@link #describe(Throwable)}, qui
+ *   <li><b>messages parlants</b> : toute erreur est rendue via {@link #Errors.describe(Throwable)}, qui
  *       remonte la chaine des causes (une {@code IOException} reseau n'a souvent qu'un message nu).</li>
  * </ul>
  */
@@ -99,12 +94,10 @@ public class DataDownloadService {
     private final Duration stallTimeout;
 
     @Autowired
-    public DataDownloadService(StatusRegistry status,
-                               @Value("${app.data.download.max-attempts:5}") int maxAttempts,
-                               @Value("${app.data.download.retry-delay-seconds:15}") long retryDelaySeconds,
-                               @Value("${app.data.download.stall-timeout-seconds:180}") long stallTimeoutSeconds) {
-        this(status, maxAttempts, Duration.ofSeconds(Math.max(1, retryDelaySeconds)),
-                Duration.ofSeconds(Math.max(10, stallTimeoutSeconds)));
+    public DataDownloadService(StatusRegistry status, DataProperties properties) {
+        this(status, properties.download().maxAttempts(),
+                Duration.ofSeconds(Math.max(1, properties.download().retryDelaySeconds())),
+                Duration.ofSeconds(Math.max(10, properties.download().stallTimeoutSeconds())));
     }
 
     /** Sans planchers : les tests simulent un serveur muet en quelques centaines de millisecondes. */
@@ -151,7 +144,7 @@ public class DataDownloadService {
         RuntimeException lastError = null;
         for (int attempt = 1; attempt <= attempts; attempt++) {
             if (attempt > 1) {
-                log.warn("Verification de {} : tentative {}/{} ({}).", url, attempt, attempts, describe(lastError));
+                log.warn("Verification de {} : tentative {}/{} ({}).", url, attempt, attempts, Errors.describe(lastError));
                 if (!pause(retryDelay)) {
                     break;
                 }
@@ -181,7 +174,7 @@ public class DataDownloadService {
             }
             HttpHeaders headers = response.headers();
             return new RemoteInfo(url, response.uri().toString(),
-                    headers.firstValue("Last-Modified").map(DataDownloadService::parseHttpDate).orElse(null),
+                    headers.firstValue("Last-Modified").map(DataFiles::parseHttpDate).orElse(null),
                     headers.firstValue("ETag").orElse(null),
                     headers.firstValueAsLong("Content-Length").orElse(-1));
         } catch (DataDownloadException e) {
@@ -190,7 +183,7 @@ public class DataDownloadService {
             Thread.currentThread().interrupt();
             throw new DataDownloadException("Verification interrompue pour " + url, e, true);
         } catch (Exception e) {
-            throw new DataDownloadException("Verification impossible (HEAD " + url + ") : " + describe(e), e);
+            throw new DataDownloadException("Verification impossible (HEAD " + url + ") : " + Errors.describe(e), e);
         }
     }
 
@@ -209,7 +202,7 @@ public class DataDownloadService {
     /**
      * @param stampVersion aligner tout de suite le mtime du fichier sur la date de publication. {@code false} pour une
      *                     mise a jour : le fichier ne doit passer pour « a jour » qu'une fois graphe/index reconstruits
-     *                     avec succes ({@link #stampVersion(Path, Instant)}), sinon un echec de reconstruction n'etait
+     *                     avec succes ({@link #DataFiles.stampVersion(Path, Instant)}), sinon un echec de reconstruction n'etait
      *                     plus jamais retente.
      */
     public DownloadResult download(String url, Path target, boolean stampVersion) {
@@ -223,7 +216,7 @@ public class DataDownloadService {
             Files.deleteIfExists(tmp);
         } catch (IOException e) {
             status.updateDownload(name, 0, 0, true);
-            throw new DataDownloadException("Preparation du telechargement impossible (" + tmp + ") : " + describe(e),
+            throw new DataDownloadException("Preparation du telechargement impossible (" + tmp + ") : " + Errors.describe(e),
                     e, true);
         }
 
@@ -242,7 +235,7 @@ public class DataDownloadService {
                 log.warn("Telechargement de {} : tentative {} dans {} s ({} deja recus, {}/{} echecs sans progression) "
                                 + "- echec precedent : {}",
                         url, attempt, delay.toSeconds(), DataUpdateReport.formatBytes(transfer.received),
-                        failuresWithoutProgress, maxAttempts, describe(lastError));
+                        failuresWithoutProgress, maxAttempts, Errors.describe(lastError));
                 if (!pause(delay)) {
                     break;
                 }
@@ -263,7 +256,7 @@ public class DataDownloadService {
             } catch (Exception e) {
                 lastError = e;
             }
-            transfer.received = Math.max(0, sizeQuietly(tmp));
+            transfer.received = Math.max(0, DataFiles.sizeQuietly(tmp));
             boolean progressed = transfer.received - receivedBefore >= MIN_PROGRESS_BYTES;
             failuresWithoutProgress = progressed ? 0 : failuresWithoutProgress + 1;
         }
@@ -272,7 +265,7 @@ public class DataDownloadService {
         // Le reliquat n'est pas reprenable au prochain appel : on rend l'espace disque (jusqu'a 5 Go).
         deleteQuietly(tmp);
         throw new DataDownloadException("Echec du telechargement de " + url + " apres " + attempt + " tentative(s)"
-                + received(transfer) + " : " + describe(lastError), lastError);
+                + transfer.describeReceived() + " : " + Errors.describe(lastError), lastError);
     }
 
     /** Une tentative : requete (complete ou reprise), controles, puis ecriture dans le fichier {@code .part}. */
@@ -339,7 +332,7 @@ public class DataDownloadService {
             throws IOException {
         Files.move(transfer.tmp, target, StandardCopyOption.REPLACE_EXISTING);
         if (stampVersion) {
-            stampVersion(target, transfer.lastModified);
+            DataFiles.stampVersion(target, transfer.lastModified);
         }
         long size = Files.size(target);
         status.updateDownload(transfer.name, size, size, true);
@@ -363,7 +356,7 @@ public class DataDownloadService {
             FileStore store = Files.getFileStore(transfer.directory);
             usable = store.getUsableSpace();
         } catch (IOException e) {
-            log.debug("Espace disque de {} non verifiable : {}", transfer.directory, describe(e));
+            log.debug("Espace disque de {} non verifiable : {}", transfer.directory, Errors.describe(e));
             return;
         }
         if (usable >= 0 && usable < remaining + FREE_SPACE_MARGIN_BYTES) {
@@ -374,91 +367,9 @@ public class DataDownloadService {
         }
     }
 
-    /**
-     * Le fichier local est-il a jour par rapport a la version publiee ? Comparaison des dates de
-     * publication (mtime local = Last-Modified du dernier telechargement) a la seconde pres ; si le
-     * serveur n'annonce pas de date, on se rabat sur la taille annoncee. Fichier absent = pas a jour.
-     */
-    public static boolean isUpToDate(Path local, RemoteInfo remote) {
-        if (!Files.isRegularFile(local)) {
-            return false;
-        }
-        Instant localVersion = localVersion(local);
-        if (remote.lastModified() != null && localVersion != null) {
-            Instant remoteSeconds = remote.lastModified().truncatedTo(ChronoUnit.SECONDS);
-            Instant localSeconds = localVersion.truncatedTo(ChronoUnit.SECONDS);
-            return !remoteSeconds.isAfter(localSeconds);
-        }
-        return remote.contentLength() > 0 && remote.contentLength() == sizeQuietly(local);
-    }
-
-    /** Date de version du fichier local (= date de publication distante apres un telechargement), ou null. */
-    public static Instant localVersion(Path file) {
-        if (!Files.isRegularFile(file)) {
-            return null;
-        }
-        try {
-            return Files.getLastModifiedTime(file).toInstant();
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
-    /** Taille du fichier, -1 s'il est absent ou illisible. */
-    public static long sizeQuietly(Path file) {
-        try {
-            return Files.isRegularFile(file) ? Files.size(file) : -1;
-        } catch (IOException e) {
-            return -1;
-        }
-    }
-
-    /**
-     * Message lisible pour une exception, cause comprise. Indispensable au diagnostic a distance :
-     * les erreurs reseau et disque arrivent souvent sous la forme d'une {@code IOException} au message
-     * nu (« Connection reset ») emballee dans une exception plus generique. Sans ce deroulage, le
-     * compte rendu Discord annoncait « Echec du telechargement de &lt;url&gt; » sans dire pourquoi.
-     *
-     * @return les causes successives separees par {@code <-}, sans repeter un message deja cite.
-     */
-    public static String describe(Throwable error) {
-        return Errors.describe(error);
-    }
-
-    static Instant parseHttpDate(String value) {
-        try {
-            return ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
     /** 4xx = requete definitivement mauvaise (sauf temporisations et quotas) ; 5xx = serveur, reessayable. */
     private static boolean isFatalStatus(int code) {
         return code >= 400 && code < 500 && !RETRYABLE_CLIENT_ERRORS.contains(code);
-    }
-
-    private static String received(Transfer transfer) {
-        if (transfer.received <= 0) {
-            return "";
-        }
-        return " (" + DataUpdateReport.formatBytes(transfer.received)
-                + (transfer.total > 0 ? " recus sur " + DataUpdateReport.formatBytes(transfer.total) : " recus") + ")";
-    }
-
-    /**
-     * Donne au fichier la date de version {@code version} (sa date de publication, cf. javadoc de classe). Sans effet
-     * si {@code version} est null (serveur sans {@code Last-Modified} : la comparaison se fait alors sur la taille).
-     */
-    public static void stampVersion(Path target, Instant remoteLastModified) {
-        if (remoteLastModified == null) {
-            return;
-        }
-        try {
-            Files.setLastModifiedTime(target, FileTime.from(remoteLastModified));
-        } catch (IOException e) {
-            log.warn("Impossible d'aligner la date de {} sur la version publiee ({}).", target, remoteLastModified, e);
-        }
     }
 
     private void copyWithProgress(InputStream in, Transfer transfer, boolean append) throws Exception {
@@ -537,7 +448,7 @@ public class DataDownloadService {
         try {
             in.close();
         } catch (IOException e) {
-            log.debug("Fermeture du flux : {}", describe(e));
+            log.debug("Fermeture du flux : {}", Errors.describe(e));
         }
     }
 
@@ -545,69 +456,9 @@ public class DataDownloadService {
         try {
             Files.deleteIfExists(file);
         } catch (IOException e) {
-            log.warn("Impossible de supprimer le fichier temporaire {} : {}", file, describe(e));
+            log.warn("Impossible de supprimer le fichier temporaire {} : {}", file, Errors.describe(e));
         }
     }
-
-    /** Etat d'un telechargement, partage entre ses tentatives successives (permet la reprise). */
-    private static final class Transfer {
-        private final String url;
-        private final Path tmp;
-        private final Path directory;
-        private final String name;
-        /** Octets deja ecrits dans {@code .part}. */
-        private long received;
-        /** Taille totale attendue, -1 si le serveur ne l'annonce pas. */
-        private long total = -1;
-        /** Validateur pour {@code If-Range} : ETag fort, sinon date de publication. */
-        private String validator;
-        private Instant lastModified;
-        private volatile boolean stalled;
-
-        private Transfer(String url, Path tmp, Path directory, String name) {
-            this.url = url;
-            this.tmp = tmp;
-            this.directory = directory;
-            this.name = name;
-        }
-
-        /** Retient de quoi reprendre le transfert : taille totale et validateur de version. */
-        private void capture(HttpResponse<InputStream> response, boolean partial) {
-            HttpHeaders headers = response.headers();
-            headers.firstValue("Last-Modified").map(DataDownloadService::parseHttpDate)
-                    .ifPresent(instant -> lastModified = instant);
-            if (validator == null) {
-                // Un ETag faible (W/"...") n'a pas le droit de servir a If-Range : repli sur la date.
-                String etag = headers.firstValue("ETag").filter(v -> !v.startsWith("W/")).orElse(null);
-                validator = etag != null ? etag : headers.firstValue("Last-Modified").orElse(null);
-            }
-            long announced = partial
-                    ? totalFromContentRange(headers.firstValue("Content-Range").orElse(null))
-                    : headers.firstValueAsLong("Content-Length").orElse(-1);
-            if (announced > 0) {
-                total = announced;
-            } else if (!partial) {
-                total = -1;
-            }
-        }
-
-        /** {@code bytes 1024-5119/5120} donne 5120 ; taille inconnue ou en-tete absent donne -1. */
-        private static long totalFromContentRange(String header) {
-            if (header == null) {
-                return -1;
-            }
-            int slash = header.lastIndexOf('/');
-            if (slash < 0) {
-                return -1;
-            }
-            try {
-                return Long.parseLong(header.substring(slash + 1).trim());
-            } catch (NumberFormatException e) {
-                return -1;
-            }
-        }
-    }
-
     public static class DataDownloadException extends RuntimeException {
 
         /** Vrai quand reessayer ne peut pas aider (404, espace disque, interruption). */

@@ -198,6 +198,8 @@ class GeoSearchTest {
     @Test
     void numberAcceptedAfterTheStreet() {
         assertEquals("14", first("rue du bocage rennes 14").houseNumber());
+        // Indice de repetition en mot separe, apres la voie.
+        assertEquals("12 bis", first("rue du bocage rennes 12 bis").houseNumber());
     }
 
     @Test

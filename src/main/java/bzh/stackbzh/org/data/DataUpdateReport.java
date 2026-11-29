@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.data;
 
+import bzh.stackbzh.org.common.Zones;
 import bzh.stackbzh.org.notification.DiscordNotifier;
 import bzh.stackbzh.org.status.DataUpdateState;
 
@@ -22,7 +23,7 @@ import java.util.Map;
  */
 public final class DataUpdateReport {
 
-    public static final ZoneId ZONE = ZoneId.of("Europe/Paris");
+    public static final ZoneId ZONE = Zones.PARIS;
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZONE);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy").withZone(ZONE);
     private static final String ARROW = " → ";
@@ -77,18 +78,14 @@ public final class DataUpdateReport {
 
     private final UpdateTrigger trigger;
     private final Instant startedAt;
-    private final String host;
-    private final String user;
-    private final long pid;
+    private final Machine machine;
     private final List<DatasetResult> datasets = new ArrayList<>();
     private Instant finishedAt;
 
-    public DataUpdateReport(UpdateTrigger trigger, Instant startedAt, String host, String user, long pid) {
+    public DataUpdateReport(UpdateTrigger trigger, Instant startedAt, Machine machine) {
         this.trigger = trigger;
         this.startedAt = startedAt;
-        this.host = host;
-        this.user = user;
-        this.pid = pid;
+        this.machine = machine;
     }
 
     public void add(DatasetResult result) {
@@ -121,7 +118,7 @@ public final class DataUpdateReport {
 
     /** "hote - utilisateur `x` - PID n" : identifie l'instance qui a fait la mise a jour. */
     public String machineLine() {
-        return host + " - utilisateur `" + user + "` - PID " + pid;
+        return machine.line();
     }
 
     /**
@@ -176,7 +173,7 @@ public final class DataUpdateReport {
         StringBuilder sb = new StringBuilder();
         sb.append("**Declencheur** : ").append(trigger.label()).append('\n');
         sb.append("**Machine** : ").append(machineLine()).append('\n');
-        sb.append("**Debut** : ").append(DATE_TIME.format(startedAt)).append(" (Europe/Paris)");
+        sb.append("**Debut** : ").append(DATE_TIME.format(startedAt)).append(" (").append(Zones.PARIS_ID).append(")");
         if (finishedAt != null) {
             sb.append(" - **duree totale** : ").append(formatDuration(Duration.between(startedAt, finishedAt)));
         }
