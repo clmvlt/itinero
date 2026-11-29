@@ -58,7 +58,9 @@ class IndexRobustnessTest {
     @Test
     void renamedColumnKeepsThePreviousIndex() throws IOException {
         writeBan(HEADER.replace("nom_voie", "voie"), rows(10));
-        service.reload();
+        AddressSearchService.IndexBuildException error = assertThrows(AddressSearchService.IndexBuildException.class,
+                service::reload, "l'appelant doit savoir que la nouvelle version n'est pas en service");
+        assertTrue(error.getMessage().contains("colonne"), error.getMessage());
         assertEquals(10, service.documentCount(), "l'index precedent reste en service");
         assertFalse(service.search("rue numero 3", 5, null, null, ALL).isEmpty());
         assertEquals(ComponentState.READY, componentState());
@@ -69,14 +71,14 @@ class IndexRobustnessTest {
     @Test
     void emptySourceKeepsThePreviousIndex() throws IOException {
         writeBan(HEADER, "");
-        service.reload();
+        assertThrows(AddressSearchService.IndexBuildException.class, service::reload);
         assertEquals(10, service.documentCount());
     }
 
     @Test
     void sharpDropKeepsThePreviousIndex() throws IOException {
         writeBan(HEADER, rows(5));
-        service.reload();
+        assertThrows(AddressSearchService.IndexBuildException.class, service::reload);
         assertEquals(10, service.documentCount(), "-50 % : fichier tronque ou anormal, refuse");
 
         writeBan(HEADER, rows(9));
@@ -89,7 +91,7 @@ class IndexRobustnessTest {
         writeBan(HEADER, rows(50));
         byte[] full = Files.readAllBytes(ban);
         Files.write(ban, java.util.Arrays.copyOf(full, full.length / 2));
-        service.reload();
+        assertThrows(AddressSearchService.IndexBuildException.class, service::reload);
         assertEquals(10, service.documentCount());
     }
 
@@ -103,6 +105,46 @@ class IndexRobustnessTest {
         assertEquals(10, service.documentCount());
         assertTrue(service.search("rue perdue", 5, null, null, ALL).stream()
                 .noneMatch(r -> r.label().contains("Perdue")), "aucune ligne invalide indexee");
+    }
+
+    @Test
+    void closeDoesNotWaitForTheBuildLockForever() throws Exception {
+        // Avant : close() attendait la fin d'une indexation (5 a 7 min en production) sur le verrou de construction.
+        java.util.concurrent.CountDownLatch inBuild = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.lang.reflect.Field lockField = AddressSearchService.class.getDeclaredField("buildLock");
+        lockField.setAccessible(true);
+        java.util.concurrent.locks.ReentrantLock lock = (java.util.concurrent.locks.ReentrantLock) lockField.get(service);
+        Thread builder = new Thread(() -> {
+            lock.lock();
+            try {
+                inBuild.countDown();
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                lock.unlock();
+            }
+        });
+        builder.start();
+        inBuild.await();
+        long start = System.nanoTime();
+        Thread closer = new Thread(() -> {
+            try {
+                service.close();
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        closer.start();
+        Thread.sleep(200);
+        // Les recherches cessent aussitot (vue retiree), sans attendre la construction.
+        assertEquals(-1, service.documentCount());
+        release.countDown();
+        closer.join(5000);
+        builder.join(5000);
+        assertFalse(closer.isAlive());
+        assertTrue(System.nanoTime() - start < java.util.concurrent.TimeUnit.SECONDS.toNanos(5));
     }
 
     @Test

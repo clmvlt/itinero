@@ -17,6 +17,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -165,6 +166,67 @@ class DataDownloadRetryTest {
     }
 
     @Test
+    void unServeurMuetEstCoupeParLeChienDeGardeEtLeTransfertReprend() throws IOException {
+        // Le serveur envoie 40 % puis se tait en gardant la connexion ouverte : sans chien de garde, read() bloquerait
+        // (ici 60 s ; en production indefiniment, et la mise a jour restait « en cours » pour toujours).
+        server = new FakeServer((request, out, attempt) -> {
+            if (attempt == 1) {
+                sendFile(request, out, V1, "\"v1\"", SIZE * 2 / 5);
+                sleepQuietly(60_000);
+            } else {
+                sendFile(request, out, V1, "\"v1\"", -1);
+            }
+        });
+        DataDownloadService fast = new DataDownloadService(new StatusRegistry(), 3, Duration.ofMillis(100),
+                Duration.ofMillis(500));
+
+        long start = System.nanoTime();
+        DownloadResult result = fast.download(server.url(), dir.resolve("file.bin"));
+
+        assertArrayEquals(V1, Files.readAllBytes(result.target()));
+        assertEquals("bytes=" + (SIZE * 2 / 5) + "-", server.lastRange(), "les octets recus avant le blocage sont gardes");
+        assertTrue(Duration.ofNanos(System.nanoTime() - start).compareTo(Duration.ofSeconds(20)) < 0,
+                "le blocage doit etre detecte en quelques fractions de seconde");
+    }
+
+    @Test
+    void uneRepriseRefuseeEn416RepartDeZero() throws IOException {
+        server = new FakeServer((request, out, attempt) -> {
+            if (attempt == 1) {
+                sendFile(request, out, V1, "\"v1\"", SIZE / 2);
+            } else if (attempt == 2) {
+                out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .getBytes(StandardCharsets.US_ASCII));
+            } else {
+                sendFile(request, out, V1, "\"v1\"", -1);
+            }
+        });
+
+        DownloadResult result = service().download(server.url(), dir.resolve("file.bin"));
+
+        assertArrayEquals(V1, Files.readAllBytes(result.target()));
+        assertEquals(3, server.requests());
+        assertEquals(null, server.lastRange(), "apres un 416, le fichier est redemande en entier");
+    }
+
+    @Test
+    void sansTamponLaDateDeVersionNEstPasPosee() throws IOException {
+        // Mise a jour : la date de publication n'est posee qu'apres une reconstruction reussie (DataUpdateService).
+        server = new FakeServer((request, out, attempt) -> sendFile(request, out, V1, "\"v1\"", -1));
+        DownloadResult result = service().download(server.url(), dir.resolve("file.bin"), false);
+        assertEquals(PUBLISHED, result.remoteLastModified());
+        assertTrue(!PUBLISHED.equals(DataDownloadService.localVersion(result.target())));
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
     void leMessageDErreurRemonteLaChaineDesCauses() {
         // Le cas qui a motive la correction : une IOException nue enfouie sous une exception generique.
         Exception cause = new IOException("Connection reset");
@@ -246,24 +308,33 @@ class DataDownloadRetryTest {
             this.thread.start();
         }
 
+        /** Une connexion par thread : une reponse qui « se tait » (serveur muet) ne bloque pas les suivantes. */
         private void serve(Responder responder) {
             while (!closed) {
-                try (Socket client = socket.accept()) {
-                    client.setSoTimeout(5000);
-                    Request request = readRequest(client);
-                    if (request == null) {
-                        continue;
-                    }
-                    lastRange = request.header("range");
-                    lastIfRange = request.header("if-range");
-                    responder.respond(request, client.getOutputStream(), requests.incrementAndGet());
+                Socket client;
+                try {
+                    client = socket.accept();
                 } catch (IOException e) {
-                    if (!closed) {
-                        // Coupure volontaire ou client parti : la tentative suivante ouvrira une connexion.
-                        continue;
-                    }
                     return;
                 }
+                Thread handler = new Thread(() -> handle(client, responder), "fake-file-server-conn");
+                handler.setDaemon(true);
+                handler.start();
+            }
+        }
+
+        private void handle(Socket accepted, Responder responder) {
+            try (Socket client = accepted) {
+                client.setSoTimeout(5000);
+                Request request = readRequest(client);
+                if (request == null) {
+                    return;
+                }
+                lastRange = request.header("range");
+                lastIfRange = request.header("if-range");
+                responder.respond(request, client.getOutputStream(), requests.incrementAndGet());
+            } catch (IOException e) {
+                // Coupure volontaire ou client parti : la tentative suivante ouvrira une connexion.
             }
         }
 

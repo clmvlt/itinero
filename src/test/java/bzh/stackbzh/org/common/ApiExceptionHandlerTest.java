@@ -50,7 +50,7 @@ class ApiExceptionHandlerTest {
         mvc.perform(get("/geocoding/search").param("q", "rennes").param("limit", "abc"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value("Valeur invalide pour le parametre 'limit' : 'abc'."));
-        verify(notifier, never()).notifyError(any(), any());
+        verify(notifier, never()).notifyError(any(), any(), any());
     }
 
     @Test
@@ -74,7 +74,7 @@ class ApiExceptionHandlerTest {
         mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.detail").value("Aucun itineraire possible : point en mer"));
-        verify(notifier, never()).notifyError(any(), any());
+        verify(notifier, never()).notifyError(any(), any(), any());
     }
 
     @Test
@@ -82,7 +82,7 @@ class ApiExceptionHandlerTest {
         when(engine.routeThrough(any())).thenThrow(new RoutingEngine.RoutingException("Moteur indisponible"));
         mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isServiceUnavailable());
-        verify(notifier).notifyError(any(), any());
+        verify(notifier).notifyError(any(), any(), any());
     }
 
     @Test
@@ -91,7 +91,7 @@ class ApiExceptionHandlerTest {
         mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.detail").value("Erreur interne du serveur : voir les logs."));
-        verify(notifier).notifyError(any(), any());
+        verify(notifier).notifyError(any(), any(), any());
     }
 
     @Test
@@ -123,7 +123,7 @@ class ApiExceptionHandlerTest {
         mvc.perform(get("/geocoding/search").param("q", "a".repeat(201)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("trop long")));
-        verify(notifier, never()).notifyError(any(), any());
+        verify(notifier, never()).notifyError(any(), any(), any());
     }
 
     @Test
@@ -139,7 +139,7 @@ class ApiExceptionHandlerTest {
         mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.detail").value("Erreur interne du serveur : voir les logs."));
-        verify(notifier).notifyError(any(), any());
+        verify(notifier).notifyError(any(), any(), any());
     }
 
     @Test
@@ -147,6 +147,6 @@ class ApiExceptionHandlerTest {
         when(engine.routeThrough(any())).thenThrow(new IllegalStateException("ecriture impossible",
                 new java.io.IOException("Broken pipe")));
         mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE));
-        verify(notifier, never()).notifyError(any(), any());
+        verify(notifier, never()).notifyError(any(), any(), any());
     }
 }

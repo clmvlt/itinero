@@ -2,6 +2,7 @@ package bzh.stackbzh.org.data;
 
 import bzh.stackbzh.org.common.Errors;
 import bzh.stackbzh.org.status.StatusRegistry;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -100,10 +101,23 @@ public class DataDownloadService {
                                @Value("${app.data.download.max-attempts:5}") int maxAttempts,
                                @Value("${app.data.download.retry-delay-seconds:15}") long retryDelaySeconds,
                                @Value("${app.data.download.stall-timeout-seconds:180}") long stallTimeoutSeconds) {
+        this(status, maxAttempts, Duration.ofSeconds(Math.max(1, retryDelaySeconds)),
+                Duration.ofSeconds(Math.max(10, stallTimeoutSeconds)));
+    }
+
+    /** Sans planchers : les tests simulent un serveur muet en quelques centaines de millisecondes. */
+    DataDownloadService(StatusRegistry status, int maxAttempts, Duration retryDelay, Duration stallTimeout) {
         this.status = status;
         this.maxAttempts = Math.max(1, maxAttempts);
-        this.retryDelay = Duration.ofSeconds(Math.max(1, retryDelaySeconds));
-        this.stallTimeout = Duration.ofSeconds(Math.max(10, stallTimeoutSeconds));
+        this.retryDelay = retryDelay;
+        this.stallTimeout = stallTimeout;
+    }
+
+    /** Arret de l'application : le chien de garde et les connexions en cours ne doivent pas survivre au contexte. */
+    @PreDestroy
+    void shutdown() {
+        watchdog.shutdownNow();
+        httpClient.shutdownNow();
     }
 
     /** Metadonnees d'un fichier distant obtenues par une requete HEAD (rien n'est telecharge). */
@@ -187,6 +201,16 @@ public class DataDownloadService {
      *                               reelle, le nombre de tentatives et les octets deja recus.
      */
     public DownloadResult download(String url, Path target) {
+        return download(url, target, true);
+    }
+
+    /**
+     * @param stampVersion aligner tout de suite le mtime du fichier sur la date de publication. {@code false} pour une
+     *                     mise a jour : le fichier ne doit passer pour « a jour » qu'une fois graphe/index reconstruits
+     *                     avec succes ({@link #stampVersion(Path, Instant)}), sinon un echec de reconstruction n'etait
+     *                     plus jamais retente.
+     */
+    public DownloadResult download(String url, Path target, boolean stampVersion) {
         Instant start = Instant.now();
         String name = target.getFileName().toString();
         Path tmp = target.resolveSibling(name + ".part");
@@ -224,7 +248,7 @@ public class DataDownloadService {
             long receivedBefore = transfer.received;
             try {
                 runAttempt(transfer, attempt);
-                return finish(url, target, transfer, start);
+                return finish(target, transfer, start, stampVersion);
             } catch (DataDownloadException e) {
                 lastError = e;
                 if (e.isFatal()) {
@@ -289,8 +313,14 @@ public class DataDownloadService {
         if (!append) {
             transfer.received = 0;
         }
-        transfer.capture(response, append);
-        ensureFreeSpace(transfer);
+        try {
+            transfer.capture(response, append);
+            ensureFreeSpace(transfer);
+        } catch (RuntimeException e) {
+            // Sans cela, la connexion restait ouverte (et le serveur continuait d'envoyer) apres un refus.
+            closeQuietly(response.body());
+            throw e;
+        }
         if (attempt > 1) {
             log.info("{} : tentative {} - {} ({})", transfer.name, attempt,
                     append ? "reprise a " + DataUpdateReport.formatBytes(transfer.received) : "transfert complet",
@@ -303,9 +333,12 @@ public class DataDownloadService {
         }
     }
 
-    private DownloadResult finish(String url, Path target, Transfer transfer, Instant start) throws IOException {
+    private DownloadResult finish(Path target, Transfer transfer, Instant start, boolean stampVersion)
+            throws IOException {
         Files.move(transfer.tmp, target, StandardCopyOption.REPLACE_EXISTING);
-        stampVersion(target, transfer.lastModified);
+        if (stampVersion) {
+            stampVersion(target, transfer.lastModified);
+        }
         long size = Files.size(target);
         status.updateDownload(transfer.name, size, size, true);
         Duration duration = Duration.between(start, Instant.now());
@@ -411,7 +444,11 @@ public class DataDownloadService {
                 + (transfer.total > 0 ? " recus sur " + DataUpdateReport.formatBytes(transfer.total) : " recus") + ")";
     }
 
-    private static void stampVersion(Path target, Instant remoteLastModified) {
+    /**
+     * Donne au fichier la date de version {@code version} (sa date de publication, cf. javadoc de classe). Sans effet
+     * si {@code version} est null (serveur sans {@code Last-Modified} : la comparaison se fait alors sur la taille).
+     */
+    public static void stampVersion(Path target, Instant remoteLastModified) {
         if (remoteLastModified == null) {
             return;
         }
@@ -471,7 +508,7 @@ public class DataDownloadService {
      * ce qui redonne la main a la boucle de tentatives.
      */
     private ScheduledFuture<?> watchStall(InputStream in, Transfer transfer, AtomicLong lastProgressAt) {
-        long periodSeconds = Math.max(5, stallTimeout.toSeconds() / 4);
+        long periodMillis = Math.max(100, stallTimeout.toMillis() / 4);
         return watchdog.scheduleAtFixedRate(() -> {
             long idleNanos = System.nanoTime() - lastProgressAt.get();
             if (idleNanos > stallTimeout.toNanos()) {
@@ -480,7 +517,7 @@ public class DataDownloadService {
                         TimeUnit.NANOSECONDS.toSeconds(idleNanos));
                 closeQuietly(in);
             }
-        }, periodSeconds, periodSeconds, TimeUnit.SECONDS);
+        }, periodMillis, periodMillis, TimeUnit.MILLISECONDS);
     }
 
     /** @return false si l'attente a ete interrompue (arret de l'application). */

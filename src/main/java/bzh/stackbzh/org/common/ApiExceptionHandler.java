@@ -38,7 +38,8 @@ public class ApiExceptionHandler {
             AddressSearchService.GeocodingUnavailableException.class,
             ServiceUnavailableException.class})
     public ProblemDetail handleUnavailable(RuntimeException ex) {
-        notifier.notifyError("Service indisponible (503)", ex.getMessage());
+        // Cle anti-spam = nature de la panne : un moteur arrete fait echouer chaque requete, une alerte suffit.
+        notifier.notifyError("Service indisponible (503)", ex.getMessage(), "503|" + ex.getClass().getName());
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
         pd.setTitle("Service indisponible");
         return pd;
@@ -113,11 +114,25 @@ public class ApiExceptionHandler {
             return null;
         }
         log.error("Erreur interne non geree", ex);
-        notifier.notifyError("Erreur interne (500)", ex.toString());
+        // Cle anti-spam = type d'exception + lieu : le message varie d'une requete a l'autre (identifiants, valeurs),
+        // une cle sur le texte complet laissait passer chaque occurrence du meme bug.
+        String origin = origin(ex);
+        notifier.notifyError("Erreur interne (500)", Errors.describe(ex) + (origin.isEmpty() ? "" : "\nOrigine : " + origin),
+                "500|" + ex.getClass().getName() + "|" + origin);
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur : voir les logs.");
         pd.setTitle("Erreur interne");
         return pd;
+    }
+
+    /** Premiere ligne de la pile : {@code Classe.methode:ligne}, ou vide si inconnue. */
+    static String origin(Throwable ex) {
+        StackTraceElement[] stack = ex.getStackTrace();
+        if (stack.length == 0) {
+            return "";
+        }
+        StackTraceElement top = stack[0];
+        return top.getClassName() + "." + top.getMethodName() + ":" + top.getLineNumber();
     }
 
     /** Deconnexion du client pendant l'ecriture de la reponse (Tomcat ClientAbortException, Spring async...). */

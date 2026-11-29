@@ -22,7 +22,6 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -51,7 +50,16 @@ public class DataUpdateService {
     private static final String EMOJI_PIN = "📍";
 
     private record Dataset(String shortLabel, String label, String emoji, String url, Path file, String component,
-                           Supplier<Map<String, Long>> metrics, Runnable rebuild, BooleanSupplier ready) {
+                           Supplier<Map<String, Long>> metrics, Rebuild rebuild, BooleanSupplier ready) {
+    }
+
+    /**
+     * Reconstruction a partir du nouveau fichier. Une exception = nouvelle version NON mise en service ; une valeur
+     * renvoyee = mise en service, mais avec une erreur secondaire a signaler (ex. index des POI refuse).
+     */
+    @FunctionalInterface
+    private interface Rebuild {
+        String run() throws Exception;
     }
 
     /** Decision prise apres la verification : soit un resultat deja acquis, soit une version distante a telecharger. */
@@ -70,7 +78,8 @@ public class DataUpdateService {
     private final AddressSearchService addressSearchService;
     private final StatusRegistry status;
     private final DiscordNotifier notifier;
-    private final AtomicBoolean running = new AtomicBoolean();
+    private final DataLock dataLock;
+    private volatile boolean running;
     private final String host = hostName();
     private final String user = System.getProperty("user.name", "inconnu");
     private final long pid = ProcessHandle.current().pid();
@@ -86,7 +95,9 @@ public class DataUpdateService {
             RoutingEngine routingEngine,
             AddressSearchService addressSearchService,
             StatusRegistry status,
-            DiscordNotifier notifier) {
+            DiscordNotifier notifier,
+            DataLock dataLock) {
+        this.dataLock = dataLock;
         this.autoDownload = autoDownload;
         this.updateOnStart = updateOnStart;
         this.downloadService = downloadService;
@@ -97,7 +108,7 @@ public class DataUpdateService {
         this.osm = new Dataset("OSM", "Reseau routier (OSM)", EMOJI_MAP, osmUrl, Path.of(osmFile),
                 RoutingEngine.COMPONENT, this::graphMetrics, this::rebuildFromOsm, routingEngine::isReady);
         this.ban = new Dataset("BAN", "Adresses (BAN)", EMOJI_PIN, banUrl, Path.of(banFile),
-                AddressSearchService.COMPONENT, this::addressMetrics, addressSearchService::reload,
+                AddressSearchService.COMPONENT, this::addressMetrics, this::rebuildFromBan,
                 addressSearchService::isReady);
     }
 
@@ -106,7 +117,7 @@ public class DataUpdateService {
     }
 
     public boolean isRunning() {
-        return running.get();
+        return running;
     }
 
     /**
@@ -131,17 +142,21 @@ public class DataUpdateService {
             log.info("Mise a jour des donnees ({}) ignoree : app.data.auto-download=false.", trigger.label());
             return;
         }
-        if (!running.compareAndSet(false, true)) {
-            log.warn("Mise a jour des donnees ({}) ignoree : une mise a jour est deja en cours.", trigger.label());
+        if (!dataLock.tryAcquire("mise a jour (" + trigger.label() + ")")) {
+            String busy = dataLock.holder() != null ? dataLock.holder() : "un autre traitement des donnees";
+            log.warn("Mise a jour des donnees ({}) ignoree : {} est deja en cours.", trigger.label(), busy);
             notifier.notify("Mise a jour des donnees ignoree - " + trigger.label(),
                     "**Declencheur** : " + trigger.label() + "\n**Machine** : " + machineLine()
-                            + "\n\nUne autre mise a jour est deja en cours sur cette instance : cette execution est ignoree.",
+                            + "\n\nTraitement deja en cours sur cette instance : " + busy
+                            + ". Cette execution est ignoree.",
                     DiscordNotifier.Level.WARNING);
             return;
         }
+        running = true;
         try {
             doRun(trigger, osmInitial, banInitial);
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // Throwable : une OutOfMemoryError laissait /status sur RUNNING pour toujours.
             log.error("Mise a jour des donnees ({}) : erreur inattendue.", trigger.label(), e);
             long now = System.currentTimeMillis();
             String cause = DataDownloadService.describe(e);
@@ -150,7 +165,8 @@ public class DataUpdateService {
             notifier.notifyError("Mise a jour des donnees en echec - " + trigger.label(),
                     "**Machine** : " + machineLine() + "\nErreur inattendue : " + cause);
         } finally {
-            running.set(false);
+            running = false;
+            dataLock.release();
         }
     }
 
@@ -215,35 +231,50 @@ public class DataUpdateService {
         markDownloading(ds);
         DownloadResult download;
         try {
-            download = downloadService.download(ds.url(), ds.file());
+            // Version NON tamponnee : le fichier ne passe pour « a jour » qu'une fois reconstruit (cf. plus bas).
+            download = downloadService.download(ds.url(), ds.file(), false);
         } catch (Exception e) {
             log.error("{} : telechargement echoue.", ds.label(), e);
             restoreState(ds, "telechargement de la nouvelle version echoue");
             return failed(ds, plan.before(), null, null,
                     "Telechargement echoue : " + DataDownloadService.describe(e));
         }
+        // Tant que la reconstruction n'a pas reussi, le fichier porte la date de l'ANCIENNE version : un echec (ou un
+        // arret brutal en pleine reconstruction) est ainsi retente au prochain declenchement. Avant, la date de
+        // publication etait posee des la fin du telechargement : un graphe en echec n'etait plus jamais reconstruit
+        // et le compte rendu affichait une « version conservee » fausse.
+        markForRetry(ds, plan.before());
         log.info("{} : reconstruction a partir de la nouvelle version...", ds.label());
         Instant rebuildStart = Instant.now();
         String rebuildError = null;
+        String warning = null;
         try {
-            ds.rebuild().run();
+            warning = ds.rebuild().run();
         } catch (Exception e) {
             log.error("{} : reconstruction echouee.", ds.label(), e);
             rebuildError = DataDownloadService.describe(e);
         }
         Duration rebuildDuration = Duration.between(rebuildStart, Instant.now());
-        if (!ds.ready().getAsBoolean()) {
+        if (rebuildError != null || !ds.ready().getAsBoolean()) {
+            String state = ds.ready().getAsBoolean() ? "ancienne version conservee" : "moteur indisponible";
             return failed(ds, plan.before(), download.duration(), rebuildDuration,
-                    "Reconstruction echouee apres telechargement : moteur indisponible"
+                    "Reconstruction echouee apres telechargement, " + state
                             + (rebuildError != null ? " (" + rebuildError + ")" : " (voir les logs du serveur)"));
         }
+        DataDownloadService.stampVersion(ds.file(), download.remoteLastModified());
         Snapshot after = snapshot(ds);
         String remoteName = plan.remote().resolvedFileName();
         if (remoteName.equals(ds.file().getFileName().toString())) {
             remoteName = null;
         }
-        return new DatasetResult(ds.shortLabel(), ds.label(), ds.emoji(), ds.url(), remoteName, Outcome.UPDATED,
-                plan.before(), after, download.duration(), rebuildDuration, null);
+        return new DatasetResult(ds.shortLabel(), ds.label(), ds.emoji(), ds.url(), remoteName,
+                warning != null ? Outcome.DEGRADED : Outcome.UPDATED,
+                plan.before(), after, download.duration(), rebuildDuration, warning);
+    }
+
+    /** Date de l'ancienne version (ou l'epoque s'il n'y en avait pas) : le fichier sera retente. */
+    private static void markForRetry(Dataset ds, Snapshot before) {
+        DataDownloadService.stampVersion(ds.file(), before.version() != null ? before.version() : Instant.EPOCH);
     }
 
     private static DatasetResult failed(Dataset ds, Snapshot before, Duration downloadDuration,
@@ -295,10 +326,28 @@ public class DataUpdateService {
                 DiscordNotifier.Level.INFO);
     }
 
-    /** Le fichier OSM alimente le graphe ET les points d'interet ; le geocoding reste servi par l'index POI precedent. */
-    private void rebuildFromOsm() {
+    /**
+     * Le fichier OSM alimente le graphe ET les points d'interet ; le geocoding reste servi par l'index POI precedent.
+     * Le graphe fait foi (c'est lui qui rend la version « en service ») : un echec des seuls POI est une erreur
+     * secondaire, signalee en orange, et non plus avalee.
+     */
+    private String rebuildFromOsm() {
         routingEngine.reload(true);
-        addressSearchService.rebuildPoiIndex();
+        if (!routingEngine.isReady()) {
+            return null; // echec constate par l'appelant (moteur indisponible) ; inutile d'indexer les POI
+        }
+        try {
+            addressSearchService.rebuildPoiIndex();
+            return null;
+        } catch (RuntimeException e) {
+            return "graphe a jour, mais " + DataDownloadService.describe(e);
+        }
+    }
+
+    /** Un index refuse (format change, baisse brutale) leve une exception : la nouvelle version n'est pas en service. */
+    private String rebuildFromBan() {
+        addressSearchService.reload();
+        return null;
     }
 
     private Map<String, Long> graphMetrics() {

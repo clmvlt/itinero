@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.geocoding;
 
+import bzh.stackbzh.org.common.Errors;
 import bzh.stackbzh.org.geocoding.dto.AddressResult;
 import bzh.stackbzh.org.status.ComponentState;
 import bzh.stackbzh.org.status.StatusRegistry;
@@ -29,6 +30,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongConsumer;
 
 /**
  * Recherche d'adresses (BAN) et de points d'interet (OSM). Les deux index sont independants : ils se reconstruisent
@@ -61,7 +66,12 @@ public class AddressSearchService {
     private final StatusRegistry status;
 
     /** Une seule construction ou bascule a la fois ; les recherches ne le prennent jamais. */
-    private final Object buildLock = new Object();
+    private final ReentrantLock buildLock = new ReentrantLock();
+    /**
+     * Arret en cours : les constructions s'interrompent a leur prochain point d'avancement. Avant, l'arret attendait
+     * la fin d'une indexation (5 a 7 min) sur {@code buildLock}, au-dela du delai d'arret accorde par Spring.
+     */
+    private volatile boolean closing;
     private Directory addressDirectory;
     private Directory poiDirectory;
     private volatile View view;
@@ -91,7 +101,8 @@ public class AddressSearchService {
 
     /** Charge l'index des adresses, ou le construit s'il manque ou n'a plus le bon schema. */
     public void initialize() {
-        synchronized (buildLock) {
+        buildLock.lock();
+        try {
             try {
                 boolean current = hasCurrentIndex(addressIndexPath);
                 if (rebuildOnStart || !current) {
@@ -112,8 +123,10 @@ public class AddressSearchService {
                 markAddressesReady();
             } catch (Exception e) {
                 log.error("Echec de l'initialisation de la recherche d'adresse : geocoding desactive.", e);
-                status.setComponent(COMPONENT, ComponentState.ERROR, "Echec : " + e);
+                status.setComponent(COMPONENT, ComponentState.ERROR, "Echec : " + Errors.describe(e));
             }
+        } finally {
+            buildLock.unlock();
         }
     }
 
@@ -123,7 +136,8 @@ public class AddressSearchService {
             status.setComponent(POI_COMPONENT, ComponentState.DISABLED, "Desactive (app.geocoding.poi.enabled=false).");
             return;
         }
-        synchronized (buildLock) {
+        buildLock.lock();
+        try {
             try {
                 if (!rebuildOnStart && hasCurrentIndex(poiIndexPath)) {
                     publishView();
@@ -133,16 +147,24 @@ public class AddressSearchService {
             } catch (Exception e) {
                 log.warn("Index des POI illisible : reconstruction.", e);
             }
-            rebuildPoiIndex();
+            buildPoi(); // un echec est deja trace dans le statut : le demarrage continue
+        } finally {
+            buildLock.unlock();
         }
     }
 
-    /** Apres une mise a jour du fichier BAN. En cas d'echec, l'index precedent reste en service. */
+    /**
+     * Apres une mise a jour du fichier BAN. En cas d'echec, l'index precedent reste en service.
+     *
+     * @throws IndexBuildException si l'index n'a pas pu etre reconstruit (le statut le dit deja) : l'appelant doit le
+     *                             savoir meme quand le geocoding reste pret, sinon le compte rendu annoncait « mis a
+     *                             jour » sur un index refuse.
+     */
     public void reload() {
-        synchronized (buildLock) {
+        buildLock.lock();
+        try {
             if (!Files.exists(banFile)) {
-                log.warn("Reconstruction de l'index ignoree : CSV BAN introuvable ({}).", banFile.toAbsolutePath());
-                return;
+                throw new IndexBuildException("CSV BAN introuvable (" + banFile.toAbsolutePath() + ")", null);
             }
             try {
                 buildAddressIndex();
@@ -151,37 +173,67 @@ public class AddressSearchService {
             } catch (Exception e) {
                 log.error("Echec de la reconstruction de l'index d'adresses.", e);
                 keepServing(COMPONENT, isReady(), e);
+                throw new IndexBuildException("Index d'adresses non reconstruit", e);
             }
+        } finally {
+            buildLock.unlock();
         }
     }
 
-    /** Apres une mise a jour du fichier OSM. En cas d'echec, l'index precedent reste en service. */
+    /**
+     * Apres une mise a jour du fichier OSM. En cas d'echec, l'index precedent reste en service.
+     *
+     * @throws IndexBuildException si l'index n'a pas pu etre reconstruit (cf. {@link #reload()})
+     */
     public void rebuildPoiIndex() {
         if (!poiEnabled) {
             return;
         }
-        synchronized (buildLock) {
-            if (!Files.exists(osmFile)) {
-                String msg = "Fichier OSM absent (" + osmFile.toAbsolutePath() + ") : pas de points d'interet.";
-                log.warn("POI DESACTIVES : {}", msg);
-                status.setComponent(POI_COMPONENT, ComponentState.DISABLED, msg);
-                return;
+        buildLock.lock();
+        try {
+            Exception error = buildPoi();
+            if (error != null) {
+                throw new IndexBuildException("Index des points d'interet non reconstruit", error);
             }
-            try {
-                log.info("Construction de l'index des points d'interet a partir de {}...", osmFile);
-                status.setComponent(POI_COMPONENT, ComponentState.INITIALIZING,
-                        "Extraction des points d'interet du fichier OSM...");
-                Files.createDirectories(poiIndexPath);
-                PoiIndexBuilder.build(osmFile, poiDirectory(), isReady() ? addressDirectory() : null, poiWorkerThreads,
-                        poiCount(), count -> status.setComponent(POI_COMPONENT, ComponentState.INITIALIZING,
-                                "Indexation des points d'interet : " + count + "..."));
-                publishView();
-                markPoiReady();
-            } catch (Exception e) {
-                log.error("Echec de la construction de l'index des points d'interet.", e);
-                keepServing(POI_COMPONENT, poiCount() > 0, e);
-            }
+        } finally {
+            buildLock.unlock();
         }
+    }
+
+    /** @return l'erreur de construction (deja tracee dans le statut), ou null si l'index est en service. */
+    private Exception buildPoi() {
+        if (!Files.exists(osmFile)) {
+            String msg = "Fichier OSM absent (" + osmFile.toAbsolutePath() + ") : pas de points d'interet.";
+            log.warn("POI DESACTIVES : {}", msg);
+            status.setComponent(POI_COMPONENT, ComponentState.DISABLED, msg);
+            return null;
+        }
+        try {
+            log.info("Construction de l'index des points d'interet a partir de {}...", osmFile);
+            status.setComponent(POI_COMPONENT, ComponentState.INITIALIZING,
+                    "Extraction des points d'interet du fichier OSM...");
+            Files.createDirectories(poiIndexPath);
+            PoiIndexBuilder.build(osmFile, poiDirectory(), isReady() ? addressDirectory() : null, poiWorkerThreads,
+                    poiCount(), unlessClosing(count -> status.setComponent(POI_COMPONENT, ComponentState.INITIALIZING,
+                            "Indexation des points d'interet : " + count + "...")));
+            publishView();
+            markPoiReady();
+            return null;
+        } catch (Exception e) {
+            log.error("Echec de la construction de l'index des points d'interet.", e);
+            keepServing(POI_COMPONENT, poiCount() > 0, e);
+            return e;
+        }
+    }
+
+    /** Point d'avancement d'une construction : c'est la qu'elle s'interrompt si l'application s'arrete. */
+    private LongConsumer unlessClosing(LongConsumer progress) {
+        return count -> {
+            if (closing) {
+                throw new CancellationException("Arret de l'application : construction de l'index interrompue");
+            }
+            progress.accept(count);
+        };
     }
 
     private void buildAddressIndex() throws IOException {
@@ -191,15 +243,17 @@ public class AddressSearchService {
         Files.createDirectories(addressIndexPath);
         View current = view;
         long previousCount = current != null ? current.addressCount() : 0;
-        BanIndexBuilder.build(banFile, addressDirectory(), previousCount, count -> status.setComponent(COMPONENT,
-                isReady() ? ComponentState.READY : ComponentState.INITIALIZING, "Indexation des adresses : " + count + "..."));
+        BanIndexBuilder.build(banFile, addressDirectory(), previousCount, unlessClosing(count -> status.setComponent(
+                COMPONENT, isReady() ? ComponentState.READY : ComponentState.INITIALIZING,
+                "Indexation des adresses : " + count + "...")));
     }
 
     private void keepServing(String component, boolean stillServing, Exception cause) {
+        String described = Errors.describe(cause);
         if (stillServing) {
-            status.setComponent(component, ComponentState.READY, "Pret - ancienne version conservee (echec : " + cause + ").");
+            status.setComponent(component, ComponentState.READY, "Pret - ancienne version conservee (echec : " + described + ").");
         } else {
-            status.setComponent(component, ComponentState.ERROR, "Echec : " + cause);
+            status.setComponent(component, ComponentState.ERROR, "Echec : " + described);
         }
     }
 
@@ -259,6 +313,10 @@ public class AddressSearchService {
                 readers.add(DirectoryReader.open(poiDirectory()));
             }
             if (readers.isEmpty()) {
+                return;
+            }
+            if (closing) {
+                IOUtils.close(readers);
                 return;
             }
             reader = new MultiReader(readers.toArray(new IndexReader[0]), true);
@@ -418,26 +476,48 @@ public class AddressSearchService {
                 poi && !e.brand().isEmpty() ? e.brand() : null);
     }
 
+    /**
+     * Ne prend plus {@code buildLock} sans limite : une indexation en cours est interrompue a son prochain point
+     * d'avancement ({@link #unlessClosing}). {@code commitOnClose=false} garantit qu'aucun index partiel n'est publie.
+     */
     @PreDestroy
     void close() throws IOException {
-        synchronized (buildLock) {
-            View current = view;
-            view = null;
-            if (current != null) {
-                current.reader().decRef();
-            }
-            if (addressDirectory != null) {
-                addressDirectory.close();
-            }
-            if (poiDirectory != null) {
-                poiDirectory.close();
-            }
+        closing = true;
+        View current = view;
+        view = null;
+        if (current != null) {
+            current.reader().decRef();
+        }
+        boolean locked = false;
+        try {
+            locked = buildLock.tryLock(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (!locked) {
+            log.warn("Une construction d'index ne s'est pas interrompue en {} s : repertoires laisses ouverts.",
+                    CLOSE_WAIT_SECONDS);
+            return;
+        }
+        try {
+            IOUtils.close(addressDirectory, poiDirectory);
+        } finally {
+            buildLock.unlock();
         }
     }
+
+    private static final int CLOSE_WAIT_SECONDS = 20;
 
     public static class GeocodingUnavailableException extends RuntimeException {
         public GeocodingUnavailableException(String message) {
             super(message);
+        }
+    }
+
+    /** Reconstruction d'un index en echec ; l'index precedent, s'il existe, reste en service. */
+    public static class IndexBuildException extends RuntimeException {
+        public IndexBuildException(String message, Throwable cause) {
+            super(cause != null ? message + " : " + Errors.describe(cause) : message, cause);
         }
     }
 }

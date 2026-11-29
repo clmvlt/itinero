@@ -33,6 +33,11 @@ public final class DataUpdateReport {
         UPDATED("mis a jour", "✅"),
         /** La version locale est deja celle publiee : rien a faire. */
         UP_TO_DATE("deja a jour", "✔️"),
+        /**
+         * Nouvelle version en service, mais une partie de la reconstruction a echoue (ex. graphe reconstruit, index
+         * des points d'interet refuse : l'ancien reste servi). Le compte rendu passe en orange.
+         */
+        DEGRADED("mis a jour avec une erreur", "⚠️"),
         /** Verification, telechargement ou reconstruction en echec (details dans {@code message}). */
         FAILED("echec", "❌");
 
@@ -120,14 +125,15 @@ public final class DataUpdateReport {
 
     /**
      * Etat global : {@code SUCCESS} (au moins un jeu installe/mis a jour, aucun echec),
-     * {@code UP_TO_DATE} (rien a faire), {@code PARTIAL} (un echec parmi d'autres), {@code FAILED} (tout en echec).
+     * {@code UP_TO_DATE} (rien a faire), {@code PARTIAL} (un echec parmi d'autres, ou une reconstruction
+     * incomplete), {@code FAILED} (tout en echec).
      */
     public String overallState() {
         long failed = datasets.stream().filter(d -> d.outcome() == Outcome.FAILED).count();
         if (!datasets.isEmpty() && failed == datasets.size()) {
             return "FAILED";
         }
-        if (failed > 0) {
+        if (failed > 0 || datasets.stream().anyMatch(d -> d.outcome() == Outcome.DEGRADED)) {
             return "PARTIAL";
         }
         boolean changed = datasets.stream()
@@ -181,7 +187,7 @@ public final class DataUpdateReport {
             sb.append('\n').append(d.emoji()).append(" **").append(d.label()).append("** - ")
                     .append(d.outcome().emoji()).append(' ').append(d.outcome().label()).append('\n');
             switch (d.outcome()) {
-                case UPDATED, INSTALLED -> {
+                case UPDATED, INSTALLED, DEGRADED -> {
                     bullet(sb, "Version publiee", transition(formatDateTime(before.version()), formatDateTime(after.version())));
                     if (d.remoteFileName() != null) {
                         bullet(sb, "Fichier distant", d.remoteFileName());
@@ -214,7 +220,7 @@ public final class DataUpdateReport {
                 }
             }
             if (d.outcome() != Outcome.FAILED && d.message() != null) {
-                bullet(sb, "Note", d.message());
+                bullet(sb, d.outcome() == Outcome.DEGRADED ? "Erreur" : "Note", d.message());
             }
             bullet(sb, "Source", d.url());
         }
