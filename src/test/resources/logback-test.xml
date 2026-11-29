@@ -1,0 +1,15 @@
+<configuration>
+    <!-- Sortie de test lisible : GraphHopper, Lucene et Timefold sont tres bavards en INFO. -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+    <logger name="com.graphhopper" level="WARN"/>
+    <logger name="ai.timefold" level="WARN"/>
+    <logger name="org.hibernate.validator" level="WARN"/>
+    <logger name="bzh.stackbzh.org" level="INFO"/>
+    <root level="WARN">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

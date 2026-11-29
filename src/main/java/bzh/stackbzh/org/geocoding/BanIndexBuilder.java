@@ -10,6 +10,7 @@ import org.apache.lucene.store.Directory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -19,6 +20,8 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
@@ -37,13 +40,26 @@ final class BanIndexBuilder {
 
     private static final Logger log = LoggerFactory.getLogger(BanIndexBuilder.class);
     private static final String NO_NUMBER = "99999";
+    /** Tampon de lecture du gzip : celui par defaut (512 octets) multiplie les appels systeme sur 900 Mo. */
+    private static final int BUFFER_SIZE = 1 << 16;
     private static final Pattern ARRONDISSEMENT = Pattern.compile("(.+) \\d+(?:er|e) Arrondissement");
+    /**
+     * Colonnes sans lesquelles l'index serait vide ou faux. Verifiees AVANT la lecture : sans elles, chaque ligne
+     * etait ignoree en silence (et sans {@code code_insee}, toute la France tombait dans un seul agregat en memoire).
+     */
+    static final List<String> REQUIRED_COLUMNS = List.of(
+            "numero", "rep", "nom_voie", "code_postal", "code_insee", "nom_commune", "lat", "lon");
 
     private BanIndexBuilder() {
     }
 
-    /** @return nombre d'adresses numerotees indexees */
-    static long build(Path csvFile, Directory directory, LongConsumer progress) throws IOException {
+    /**
+     * @param previousCount nombre d'adresses de l'index en service (0 = aucun) : un nouvel index vide ou en forte
+     *                      baisse n'est pas publie, cf. {@link IndexGuard}
+     * @return nombre d'adresses numerotees indexees
+     */
+    static long build(Path csvFile, Directory directory, long previousCount, LongConsumer progress)
+            throws IOException {
         CSVFormat format = CSVFormat.DEFAULT.builder()
                 .setDelimiter(';')
                 .setHeader()
@@ -51,17 +67,26 @@ final class BanIndexBuilder {
                 .build();
 
         try (IndexWriter writer = GeoEntry.openWriter(directory);
-             Reader in = new InputStreamReader(new GZIPInputStream(Files.newInputStream(csvFile)), StandardCharsets.UTF_8);
+             Reader in = new InputStreamReader(new GZIPInputStream(
+                     new BufferedInputStream(Files.newInputStream(csvFile), BUFFER_SIZE), BUFFER_SIZE),
+                     StandardCharsets.UTF_8);
              CSVParser parser = CSVParser.parse(in, format)) {
 
+            checkColumns(parser.getHeaderNames());
             long addresses = 0;
+            long invalidCoordinates = 0;
             Map<String, CityOfArrondissements> cities = new HashMap<>();
             CommuneAggregate commune = null;
             for (CSVRecord record : parser) {
                 String street = col(record, "nom_voie");
-                Double lat = parseCoordinate(col(record, "lat"));
-                Double lon = parseCoordinate(col(record, "lon"));
-                if (street.isEmpty() || lat == null || lon == null) {
+                Double lat = parseCoordinate(col(record, "lat"), 90);
+                Double lon = parseCoordinate(col(record, "lon"), 180);
+                if (lat == null || lon == null) {
+                    // NaN ou hors bornes : LatLonPoint aurait fait echouer TOUTE l'indexation sur cette seule ligne.
+                    invalidCoordinates++;
+                    continue;
+                }
+                if (street.isEmpty()) {
                     continue;
                 }
                 String insee = col(record, "code_insee");
@@ -91,6 +116,11 @@ final class BanIndexBuilder {
             for (CityOfArrondissements city : cities.values()) {
                 writer.addDocument(city.toDocument());
             }
+            if (invalidCoordinates > 0) {
+                log.warn("{} ligne(s) BAN ignoree(s) : coordonnees absentes, non numeriques ou hors bornes.",
+                        invalidCoordinates);
+            }
+            IndexGuard.checkBeforeCommit("adresses", addresses, previousCount);
             GeoEntry.commit(writer);
             log.info("Index des adresses construit : {} adresses.", addresses);
             return addresses;
@@ -102,17 +132,27 @@ final class BanIndexBuilder {
         if (numero.isEmpty() || NO_NUMBER.equals(numero)) {
             return "";
         }
-        return repetition.isEmpty() ? numero : numero + " " + repetition.toLowerCase();
+        return repetition.isEmpty() ? numero : numero + " " + repetition.toLowerCase(Locale.ROOT);
     }
 
-    private static Double parseCoordinate(String value) {
+    /** Coordonnee finie et dans [-bound, bound], sinon null. */
+    static Double parseCoordinate(String value, double bound) {
         if (value.isEmpty()) {
             return null;
         }
         try {
-            return Double.valueOf(value);
+            double v = Double.parseDouble(value);
+            return Double.isFinite(v) && v >= -bound && v <= bound ? v : null;
         } catch (NumberFormatException e) {
             return null;
+        }
+    }
+
+    static void checkColumns(List<String> header) throws IOException {
+        List<String> missing = REQUIRED_COLUMNS.stream().filter(c -> !header.contains(c)).toList();
+        if (!missing.isEmpty()) {
+            throw new IOException("Format du CSV BAN inattendu : colonne(s) absente(s) " + missing
+                    + ". L'index precedent est conserve.");
         }
     }
 

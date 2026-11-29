@@ -2,6 +2,7 @@ package bzh.stackbzh.org.routing.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 
@@ -22,9 +23,10 @@ public record RouteRequest(
         @Valid Coordinate to,
         @Schema(description = "Liste ordonnee des points de passage (mode multi-points). >= 2 elements. "
                 + "L'ordre est respecte tel quel ; distance/duree sont cumulees et la geometrie est "
-                + "une trace continue de bout en bout. Prioritaire sur `from`/`to` si fournie.",
+                + "une trace continue de bout en bout. Prioritaire sur `from`/`to` si fournie. 200 points au "
+                + "plus (chaque paire consecutive est un routage).",
                 nullable = true)
-        List<@Valid Coordinate> points,
+        @Size(max = 200) List<@Valid Coordinate> points,
         @Schema(description = "Format de la geometrie renvoyee. Defaut : POINTS. "
                 + "Utiliser POLYLINE pour les longs trajets (reponse compacte). "
                 + "Note : `geometryPolyline` est de toute facon renseigne sauf si NONE.",

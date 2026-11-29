@@ -109,8 +109,10 @@ public record OptimizeResponse(
             long durationSeconds,
             @Schema(description = "Distance totale de la tournee, en metres.", example = "184300.0")
             double distanceMeters,
-            @Schema(description = "Somme des demandes des visites de la tournee.", example = "2")
-            int totalDemand,
+            @Schema(description = "Somme des demandes des visites de la tournee. Superieure a `vehicleCapacity` "
+                    + "uniquement si aucune repartition ne respecte la capacite (alors compte dans `capacityViolations`).",
+                    example = "2")
+            long totalDemand,
             @Schema(description = "Arrets dans l'ordre optimal de passage.")
             List<StopDto> stops,
             @Schema(description = "Segment de retour du dernier point vers le depot.")

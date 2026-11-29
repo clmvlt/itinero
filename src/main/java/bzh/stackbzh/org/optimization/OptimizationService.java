@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.optimization;
 
+import bzh.stackbzh.org.common.InvalidRequestException;
 import ai.timefold.solver.core.api.solver.SolverConfigOverride;
 import ai.timefold.solver.core.api.solver.SolverJob;
 import ai.timefold.solver.core.api.solver.SolverJobBuilder;
@@ -28,6 +29,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -78,6 +80,12 @@ public class OptimizationService {
     /** /optimize avec missions appairees : temps de resolution (s) par defaut et plafond. */
     private final int shipmentsDefaultSolvingSeconds;
     private final int shipmentsMaxSolvingSeconds;
+    /**
+     * Fuseau des heures echangees ({@code departureTime}, fenetres horaires, heures de la reponse, toutes en
+     * {@code LocalDateTime} sans offset). Sert a la valeur par defaut de {@code departureTime} (avant : fuseau de
+     * la JVM, donc decalage de 1 a 2 h sur un serveur en UTC) et aux durees qui traversent un changement d'heure.
+     */
+    private final ZoneId zone;
 
     public OptimizationService(MatrixService matrixService,
                                RoutingEngine routingEngine,
@@ -87,7 +95,8 @@ public class OptimizationService {
                                @Value("${app.optimization.dispatch.default-solving-seconds:10}") int dispatchDefaultSolvingSeconds,
                                @Value("${app.optimization.dispatch.max-solving-seconds:60}") int dispatchMaxSolvingSeconds,
                                @Value("${app.optimization.shipments.default-solving-seconds:5}") int shipmentsDefaultSolvingSeconds,
-                               @Value("${app.optimization.shipments.max-solving-seconds:60}") int shipmentsMaxSolvingSeconds) {
+                               @Value("${app.optimization.shipments.max-solving-seconds:60}") int shipmentsMaxSolvingSeconds,
+                               @Value("${app.optimization.zone:Europe/Paris}") String zone) {
         this.matrixService = matrixService;
         this.routingEngine = routingEngine;
         this.solverManager = solverManager;
@@ -97,6 +106,7 @@ public class OptimizationService {
         this.dispatchMaxSolvingSeconds = Math.max(this.dispatchDefaultSolvingSeconds, dispatchMaxSolvingSeconds);
         this.shipmentsDefaultSolvingSeconds = Math.max(1, shipmentsDefaultSolvingSeconds);
         this.shipmentsMaxSolvingSeconds = Math.max(this.shipmentsDefaultSolvingSeconds, shipmentsMaxSolvingSeconds);
+        this.zone = ZoneId.of(zone);
     }
 
     // ------------------------------------------------------------------ /optimize
@@ -213,18 +223,33 @@ public class OptimizationService {
      * encadre deja la tournee.
      */
     static List<VisitSpec> toSpecs(List<VisitDto> visitDtos, List<ShipmentDto> shipmentDtos) {
+        // Identifiants fournis par le client : un identifiant genere ne doit jamais en heurter un (avant, une
+        // visite nommee "v1" suivie d'une visite sans identifiant donnait un 400 « duplique » incomprehensible).
+        Set<String> taken = new HashSet<>();
+        for (VisitDto dto : visitDtos) {
+            addIfPresent(taken, dto.id());
+        }
+        for (ShipmentDto shipment : shipmentDtos) {
+            addIfPresent(taken, shipment.id());
+            if (shipment.pickup() != null) {
+                addIfPresent(taken, shipment.pickup().id());
+            }
+            if (shipment.delivery() != null) {
+                addIfPresent(taken, shipment.delivery().id());
+            }
+        }
         List<VisitSpec> specs = new ArrayList<>();
         int idx = 0;
         for (VisitDto dto : visitDtos) {
-            specs.add(new VisitSpec(dto.id() != null ? dto.id() : "v" + idx, dto, null, null, null));
+            specs.add(new VisitSpec(dto.id() != null ? dto.id() : generateId("v" + idx, taken), dto, null, null, null));
             idx++;
         }
         int shipmentIdx = 0;
         for (ShipmentDto shipment : shipmentDtos) {
-            String shipmentId = shipment.id() != null ? shipment.id() : "s" + shipmentIdx;
+            String shipmentId = shipment.id() != null ? shipment.id() : generateId("s" + shipmentIdx, taken);
             shipmentIdx++;
-            String pickupId = endpointId(shipment.pickup(), shipmentId, "pickup");
-            String deliveryId = endpointId(shipment.delivery(), shipmentId, "delivery");
+            String pickupId = endpointId(shipment.pickup(), shipmentId, "pickup", taken);
+            String deliveryId = endpointId(shipment.delivery(), shipmentId, "delivery", taken);
             if (shipment.pickup() != null) {
                 specs.add(new VisitSpec(pickupId, shipment.pickup(), shipmentId, StopType.PICKUP, deliveryId));
             }
@@ -236,11 +261,26 @@ public class OptimizationService {
         return specs;
     }
 
-    private static String endpointId(VisitDto endpoint, String shipmentId, String suffix) {
+    private static String endpointId(VisitDto endpoint, String shipmentId, String suffix, Set<String> taken) {
         if (endpoint == null) {
             return null;
         }
-        return endpoint.id() != null ? endpoint.id() : shipmentId + "-" + suffix;
+        return endpoint.id() != null ? endpoint.id() : generateId(shipmentId + "-" + suffix, taken);
+    }
+
+    private static void addIfPresent(Set<String> ids, String id) {
+        if (id != null) {
+            ids.add(id);
+        }
+    }
+
+    /** {@code base}, ou {@code base~2}, {@code base~3}... si deja pris ; l'identifiant retenu est reserve. */
+    private static String generateId(String base, Set<String> taken) {
+        String id = base;
+        for (int n = 2; !taken.add(id); n++) {
+            id = base + "~" + n;
+        }
+        return id;
     }
 
     /**
@@ -252,7 +292,7 @@ public class OptimizationService {
         Set<String> seen = new HashSet<>();
         for (VisitSpec spec : specs) {
             if (!seen.add(spec.id())) {
-                throw new IllegalArgumentException("Identifiant de point duplique : '" + spec.id()
+                throw new InvalidRequestException("Identifiant de point duplique : '" + spec.id()
                         + "'. Chaque visite et chaque extremite de mission doit avoir un identifiant unique.");
             }
         }
@@ -270,7 +310,7 @@ public class OptimizationService {
             String message = depotMessage(depotCheck);
             notifier.notifyError("Optimisation refusee : depot non rattachable (400)",
                     message + "\nDepot : (" + depotCoord.lat() + ", " + depotCoord.lon() + ")");
-            throw new IllegalArgumentException(message);
+            throw new InvalidRequestException(message);
         }
 
         // Origine des temps de la tournee : heure de depart estimee (ou maintenant). Toutes les
@@ -367,15 +407,30 @@ public class OptimizationService {
         return v <= 0 ? null : v;
     }
 
-    /** Heure de depart de la tournee, tronquee a la seconde (les offsets sont en secondes entieres). */
-    private static LocalDateTime resolveDepartureTime(LocalDateTime requested) {
-        LocalDateTime t = requested != null ? requested : LocalDateTime.now();
+    /**
+     * Heure de depart de la tournee, tronquee a la seconde (les offsets sont en secondes entieres). Par defaut :
+     * maintenant, dans le fuseau {@code app.optimization.zone} (et non celui de la JVM).
+     */
+    private LocalDateTime resolveDepartureTime(LocalDateTime requested) {
+        LocalDateTime t = requested != null ? requested : LocalDateTime.now(zone);
         return t.truncatedTo(ChronoUnit.SECONDS);
     }
 
-    /** Offset (s) d'un instant par rapport a l'origine ; null si l'instant est absent. Peut etre negatif. */
-    private static Long offsetSeconds(LocalDateTime origin, LocalDateTime instant) {
-        return instant == null ? null : Duration.between(origin, instant).getSeconds();
+    /**
+     * Offset (s) d'un instant par rapport a l'origine ; null si l'instant est absent. Peut etre negatif. Calcule en
+     * heure du fuseau : une tournee qui traverse le changement d'heure garde des durees reelles.
+     */
+    private Long offsetSeconds(LocalDateTime origin, LocalDateTime instant) {
+        return instant == null ? null : secondsBetween(origin, instant);
+    }
+
+    private long secondsBetween(LocalDateTime from, LocalDateTime to) {
+        return Duration.between(from.atZone(zone), to.atZone(zone)).getSeconds();
+    }
+
+    /** {@code t} + {@code seconds} de temps reel, exprime en heure locale du fuseau. */
+    private LocalDateTime plusSeconds(LocalDateTime t, long seconds) {
+        return t.atZone(zone).plusSeconds(seconds).toLocalDateTime();
     }
 
     private static String depotMessage(RoutingEngine.PointCheck check) {
@@ -498,7 +553,7 @@ public class OptimizationService {
             GeometryEncoder.appendSkippingJunction(geometry, rawReturn.geometry());
             distance += returnLeg.distanceMeters();
             driving += returnLeg.durationSeconds();
-            returnTime = clock.plusSeconds(returnLeg.durationSeconds());
+            returnTime = plusSeconds(clock, returnLeg.durationSeconds());
         }
 
         double[][] fullGeometry = geometry.toArray(new double[0][]);
@@ -514,23 +569,22 @@ public class OptimizationService {
      * Heures reelles d'un arret (durees de trajet issues du routage segment par segment) avec la meme regle que le
      * solveur : attente si en avance sur la fenetre, retard si au-dela.
      */
-    private static OptimizeResponse.StopDto buildStop(Visit visit, VisitDto dto, OptimizeResponse.LegDto leg,
+    private OptimizeResponse.StopDto buildStop(Visit visit, VisitDto dto, OptimizeResponse.LegDto leg,
                                                       LocalDateTime clock, Integer maxWaiting,
                                                       double cumulativeDistance, long cumulativeDriving) {
         LocalDateTime windowStart = dto.timeWindowStart();
         LocalDateTime windowEnd = dto.timeWindowEnd();
-        LocalDateTime arrival = clock.plusSeconds(leg.durationSeconds());
+        LocalDateTime arrival = plusSeconds(clock, leg.durationSeconds());
         LocalDateTime serviceStart = windowStart != null && arrival.isBefore(windowStart) ? windowStart : arrival;
-        long waiting = Duration.between(arrival, serviceStart).getSeconds();
-        long late = windowEnd != null && arrival.isAfter(windowEnd)
-                ? Duration.between(windowEnd, arrival).getSeconds() : 0;
+        long waiting = secondsBetween(arrival, serviceStart);
+        long late = windowEnd != null && arrival.isAfter(windowEnd) ? secondsBetween(windowEnd, arrival) : 0;
         long excessiveWaiting = maxWaiting != null ? Math.max(0, waiting - maxWaiting) : 0;
         String status = late > 0 ? "LATE" : excessiveWaiting > 0 ? "WAITING_TOO_LONG" : STATUS_OK;
         Location location = visit.getLocation();
         return new OptimizeResponse.StopDto(
                 visit.getId(), visit.getName(), location.getLat(), location.getLon(),
                 leg, cumulativeDistance, cumulativeDriving,
-                arrival, serviceStart, serviceStart.plusSeconds(visit.getServiceDurationSeconds()),
+                arrival, serviceStart, plusSeconds(serviceStart, visit.getServiceDurationSeconds()),
                 windowStart, windowEnd, waiting, excessiveWaiting, late,
                 status, visit.getDemand(), visit.getShipmentId(),
                 visit.getStopType() == null ? null : visit.getStopType().name());

@@ -31,6 +31,12 @@ import java.util.regex.Pattern;
 final class GeoQuery {
 
     private static final int MAX_TOKENS = 12;
+    /**
+     * Longueur maximale d'un mot. Un mot plus long est forcement « rare », donc cherche en approche : l'automate de
+     * Levenshtein d'un mot de plusieurs milliers de lettres faisait lever « Term too complex » (500). Aucun nom de
+     * voie ou de commune n'a de mot aussi long.
+     */
+    static final int MAX_TOKEN_LENGTH = 40;
     private static final Pattern NUMBER = Pattern.compile("\\d{1,4}(?:bis|ter|quater|quinquies|[a-z])?");
     private static final Pattern REPETITION = Pattern.compile("bis|ter|quater|quinquies|[a-z]");
     /** En dessous, un mot est sans doute mal orthographie : on accepte aussi ses voisins ("carefour"). */
@@ -63,6 +69,7 @@ final class GeoQuery {
         if (raw.size() > MAX_TOKENS) {
             raw = raw.subList(0, MAX_TOKENS);
         }
+        raw = raw.stream().map(w -> w.length() > MAX_TOKEN_LENGTH ? w.substring(0, MAX_TOKEN_LENGTH) : w).toList();
         int[] numberRange = findNumber(raw);
         String numberKey = null;
         if (numberRange != null) {

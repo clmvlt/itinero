@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.routing;
 
+import bzh.stackbzh.org.common.InvalidRequestException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -22,7 +23,7 @@ public class MatrixService {
     public long[][] timeMatrixSeconds(List<double[]> points) {
         int n = points.size();
         if (n > maxPoints) {
-            throw new IllegalArgumentException("Trop de points pour une matrice de temps : " + n
+            throw new InvalidRequestException("Trop de points pour une matrice de temps : " + n
                     + " (maximum " + maxPoints + ", app.routing.max-matrix-points).");
         }
         long[][] matrix = new long[n][n];

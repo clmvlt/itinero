@@ -4,6 +4,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
 import java.time.LocalDateTime;
@@ -23,9 +25,10 @@ public record VisitDto(
         @Schema(description = "Longitude WGS84, dans [-180, 180].", example = "-1.5536", minimum = "-180", maximum = "180",
                 requiredMode = Schema.RequiredMode.REQUIRED)
         @NotNull @DecimalMin("-180") @DecimalMax("180") Double lon,
-        @Schema(description = "Demande / charge consommee a ce point (optionnel ; defaut 0). Comparee a la capacite du vehicule.",
-                example = "1")
-        Integer demand,
+        @Schema(description = "Demande / charge consommee a ce point (optionnel ; defaut 0), dans [0, 1 000 000]. "
+                + "La somme des demandes d'une tournee est comparee a la capacite du vehicule.",
+                example = "1", minimum = "0", maximum = "1000000", defaultValue = "0")
+        @Min(0) @Max(1_000_000) Integer demand,
         @Schema(description = "Duree d'arret / de service a ce point en secondes (optionnel ; defaut 0). "
                 + "Decale les heures d'arrivee des points suivants.", example = "300")
         Integer serviceDurationSeconds,

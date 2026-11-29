@@ -75,8 +75,9 @@ public class Vehicle {
         this.visits = visits;
     }
 
-    public int getTotalDemand() {
-        int total = 0;
+    /** Somme des demandes ({@code long} : la somme de plusieurs grandes demandes deborderait d'un {@code int}). */
+    public long getTotalDemand() {
+        long total = 0;
         for (Visit visit : visits) {
             total += visit.getDemand();
         }

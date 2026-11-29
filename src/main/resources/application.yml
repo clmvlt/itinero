@@ -64,6 +64,10 @@ app:
     # quadratique : 1000 points = 1 million de routages. Au-dela : 400.
     max-matrix-points: ${APP_MAX_MATRIX_POINTS:1000}
   optimization:
+    # Fuseau des heures echangees (departureTime, fenetres horaires, heures de la reponse : LocalDateTime sans
+    # offset). Sert a la valeur par defaut de departureTime ("maintenant" dans ce fuseau, et non celui de la JVM :
+    # un serveur en UTC decalait tout de 1 a 2 h) et aux durees qui traversent un changement d'heure.
+    zone: ${APP_OPTIMIZATION_ZONE:Europe/Paris}
     # Attente maximale toleree (en secondes) devant une fenetre horaire pas encore ouverte.
     # Au-dela, l'arret est considere comme ne correspondant pas au creneau (contrainte dure :
     # le solveur reordonne pour l'eviter, sinon feasible=false + timeWindowStatus=WAITING_TOO_LONG).

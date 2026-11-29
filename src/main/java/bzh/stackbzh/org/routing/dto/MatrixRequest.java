@@ -1,6 +1,7 @@
 package bzh.stackbzh.org.routing.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 
@@ -8,7 +9,8 @@ import java.util.List;
 
 @Schema(description = "Demande de matrice de temps entre N points.")
 public record MatrixRequest(
-        @Schema(description = "Liste des points (au moins 1). L'ordre est conserve dans la matrice resultat.",
-                requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotEmpty List<@Valid Coordinate> points) {
+        @Schema(description = "Liste des points (1 a 1000). L'ordre est conserve dans la matrice resultat. Le plafond "
+                + "effectif est `app.routing.max-matrix-points` (cout quadratique : N points = N x N routages) ; "
+                + "au-dela : 400.", requiredMode = Schema.RequiredMode.REQUIRED)
+        @NotEmpty @Size(max = 1000) List<@Valid Coordinate> points) {
 }

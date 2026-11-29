@@ -28,10 +28,10 @@ import bzh.stackbzh.org.optimization.domain.Visit;
  *
  * <p><b>Echelle des penalites dures.</b> Le score n'a qu'UN SEUL niveau dur, partage avec
  * {@code arrivalAfterTimeWindowEnd} dont la penalite se compte en SECONDES de retard (couramment des
- * milliers). Une penalite d'appairage valant 1 ou 2 serait donc negligeable : le solveur casserait
- * rationnellement une mission pour eviter dix minutes de retard — score "correct", resultat metier faux.
- * Les penalites d'appairage sont pour cette raison exprimees dans la MEME unite (des secondes), avec des
- * ordres de grandeur qui dominent tout retard realiste (cf. constantes ci-dessous).
+ * milliers). Une penalite de capacite ou d'appairage valant 1 ou 2 serait donc negligeable : le solveur
+ * casserait rationnellement une mission, ou surchargerait un camion, pour eviter dix minutes de retard —
+ * score "correct", resultat metier faux. Ces penalites sont pour cette raison exprimees dans la MEME unite
+ * (des secondes), avec des ordres de grandeur qui dominent tout retard realiste (cf. constantes ci-dessous).
  */
 public class VehicleRoutingConstraintProvider implements ConstraintProvider {
 
@@ -50,6 +50,12 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
      * plate creerait un plateau ou tous les ordres inverses se valent.
      */
     private static final long PRECEDENCE_PER_POSITION_SECONDS = 60;
+    /**
+     * Chaque unite de charge au-dela de la capacite coute l'equivalent d'une journee de retard. Avant, une unite
+     * valait 1 point dur, soit UNE SECONDE de retard : le solveur surchargeait un camion plutot que d'arriver deux
+     * secondes en retard. Une capacite est une limite physique, elle ne se negocie pas contre un horaire.
+     */
+    static final long CAPACITY_PENALTY_SECONDS = 86_400;
 
     @Override
     public Constraint[] defineConstraints(ConstraintFactory factory) {
@@ -69,7 +75,7 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
         return factory.forEach(Vehicle.class)
                 .filter(vehicle -> vehicle.getTotalDemand() > vehicle.getCapacity())
                 .penalize(HardSoftScore.ONE_HARD,
-                        vehicle -> (long) (vehicle.getTotalDemand() - vehicle.getCapacity()))
+                        vehicle -> (vehicle.getTotalDemand() - vehicle.getCapacity()) * CAPACITY_PENALTY_SECONDS)
                 .asConstraint("Capacite vehicule depassee");
     }
 

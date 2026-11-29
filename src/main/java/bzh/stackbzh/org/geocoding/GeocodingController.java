@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.geocoding;
 
+import bzh.stackbzh.org.common.InvalidRequestException;
 import bzh.stackbzh.org.geocoding.dto.AddressResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -27,6 +28,8 @@ import java.util.List;
 public class GeocodingController {
 
     private static final int MAX_LIMIT = 50;
+    /** Une adresse complete tient en une centaine de caracteres : au-dela, c'est une erreur ou un abus. */
+    static final int MAX_QUERY_LENGTH = 200;
 
     private final AddressSearchService service;
 
@@ -116,7 +119,9 @@ public class GeocodingController {
     })
     public List<AddressResult> search(
             @Parameter(description = "Texte recherche : adresse, rue, commune, code postal, nom de lieu, enseigne, type "
-                    + "de commerce. L'autocompletion s'applique au dernier mot.",
+                    + "de commerce. L'autocompletion s'applique au dernier mot. " + MAX_QUERY_LENGTH + " caracteres "
+                    + "au plus (400 au-dela) ; seuls les 12 premiers mots, et les 40 premieres lettres de chacun, "
+                    + "sont pris en compte.",
                     example = "carrefour rennes", required = true)
             @RequestParam("q") String query,
             @Parameter(description = "Nombre maximum de resultats. Ramene silencieusement dans l'intervalle 1 a "
@@ -133,11 +138,16 @@ public class GeocodingController {
                     + "`types=housenumber,street` pour retrouver un comportement purement postal.",
                     example = "poi,street")
             @RequestParam(value = "types", required = false) List<String> types) {
-        if ((lat == null) != (lon == null)) {
-            throw new IllegalArgumentException("Pour un biais de proximite, fournir lat ET lon (ou aucun des deux).");
+        if (query.length() > MAX_QUERY_LENGTH) {
+            throw new InvalidRequestException("Parametre q trop long : " + query.length() + " caracteres (maximum "
+                    + MAX_QUERY_LENGTH + ").");
         }
-        if (lat != null && (lat < -90 || lat > 90 || lon < -180 || lon > 180)) {
-            throw new IllegalArgumentException("Position invalide : lat doit etre dans [-90,90] et lon dans [-180,180].");
+        if ((lat == null) != (lon == null)) {
+            throw new InvalidRequestException("Pour un biais de proximite, fournir lat ET lon (ou aucun des deux).");
+        }
+        if (lat != null && (!Double.isFinite(lat) || !Double.isFinite(lon)
+                || lat < -90 || lat > 90 || lon < -180 || lon > 180)) {
+            throw new InvalidRequestException("Position invalide : lat doit etre dans [-90,90] et lon dans [-180,180].");
         }
         int safeLimit = Math.max(1, Math.min(limit, MAX_LIMIT));
         return service.search(query, safeLimit, lat, lon, GeoKind.parseAll(types));

@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.data;
 
+import bzh.stackbzh.org.common.Errors;
 import bzh.stackbzh.org.status.StatusRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -386,26 +387,7 @@ public class DataDownloadService {
      * @return les causes successives separees par {@code <-}, sans repeter un message deja cite.
      */
     public static String describe(Throwable error) {
-        if (error == null) {
-            return "cause inconnue";
-        }
-        StringBuilder sb = new StringBuilder();
-        Throwable current = error;
-        for (int depth = 0; current != null && depth < 4; depth++) {
-            String message = current.getMessage();
-            boolean alreadySaid = message != null && !message.isBlank() && sb.indexOf(message) >= 0;
-            if (!alreadySaid) {
-                if (sb.length() > 0) {
-                    sb.append(" <- ");
-                }
-                sb.append(message == null || message.isBlank()
-                        ? current.getClass().getSimpleName()
-                        : current.getClass().getSimpleName() + ": " + message);
-            }
-            current = current.getCause() == current ? null : current.getCause();
-        }
-        String text = sb.toString().replace('\n', ' ');
-        return text.length() > 400 ? text.substring(0, 397) + "..." : text;
+        return Errors.describe(error);
     }
 
     static Instant parseHttpDate(String value) {

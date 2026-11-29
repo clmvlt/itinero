@@ -3,6 +3,7 @@ package bzh.stackbzh.org.optimization.dto;
 import bzh.stackbzh.org.routing.dto.Coordinate;
 import bzh.stackbzh.org.routing.dto.GeometryFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
@@ -34,7 +35,7 @@ public record DispatchRequest(
                 + "repartition n'en a pas besoin (elle se fait sur les durees). Si fournie, elle s'ajoute comme "
                 + "contrainte DURE (une tournee ne peut pas depasser cette charge). Null = illimitee.",
                 example = "40", nullable = true)
-        Integer vehicleCapacity,
+        @Min(0) Integer vehicleCapacity,
 
         @Schema(description = "Heure de depart ESTIMEE du depot, commune a toutes les tournees (ISO-8601 "
                 + "LocalDateTime, heure locale, sans fuseau). Origine des temps : toutes les heures de la reponse "
@@ -70,16 +71,17 @@ public record DispatchRequest(
         @Schema(description = "Points a repartir puis visiter (typiquement 20 a 300), independants les uns des "
                 + "autres. Chaque point peut porter une duree de service et une fenetre horaire optionnelles. "
                 + "`demand` n'est utile que si `vehicleCapacity` est fourni. Peut etre vide (ou absent) si "
-                + "`shipments` est fourni, mais la requete doit contenir AU MOINS un point ou une mission.",
+                + "`shipments` est fourni, mais la requete doit contenir AU MOINS un point ou une mission. 1000 points au plus (visites + "
+                + "extremites de missions, depot compris dans le plafond de matrice `app.routing.max-matrix-points`).",
                 nullable = true)
-        List<@Valid VisitDto> visits,
+        @Size(max = 1000) List<@Valid VisitDto> visits,
 
         @Schema(description = "MISSIONS APPAIREES (chargement -> enlevement), facultatives. Une mission n'est "
                 + "JAMAIS coupee entre deux tournees : ses deux arrets partent dans la meme, le chargement "
                 + "d'abord. La repartition equilibree se fait donc sur des missions entieres. Peuvent etre "
                 + "melangees librement avec `visits`. Omises = comportement historique, a l'identique.",
                 nullable = true)
-        List<@Valid ShipmentDto> shipments) {
+        @Size(max = 500) List<@Valid ShipmentDto> shipments) {
 
     public GeometryFormat resolvedGeometryFormat() {
         return geometryFormat != null ? geometryFormat : GeometryFormat.POINTS;

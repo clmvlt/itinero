@@ -14,10 +14,12 @@ import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import tools.jackson.core.exc.StreamReadException;
 import tools.jackson.databind.DatabindException;
 
+import java.io.IOException;
 import java.util.stream.Collectors;
 
 @RestControllerAdvice
@@ -50,8 +52,8 @@ public class ApiExceptionHandler {
         return pd;
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ProblemDetail handleBadRequest(IllegalArgumentException ex) {
+    @ExceptionHandler(InvalidRequestException.class)
+    public ProblemDetail handleBadRequest(InvalidRequestException ex) {
         return badRequest(ex.getMessage());
     }
 
@@ -104,12 +106,35 @@ public class ApiExceptionHandler {
         if (ex instanceof ErrorResponse er) {
             return er.getBody();
         }
+        if (isClientDisconnect(ex)) {
+            // Le client a ferme la connexion (onglet ferme, timeout cote client sur une /dispatch de 60 s...) :
+            // rien a lui repondre, et ce n'est pas une panne. Avant : log ERROR + notification Discord a chaque fois.
+            log.debug("Client deconnecte avant la fin de la reponse : {}", ex.toString());
+            return null;
+        }
         log.error("Erreur interne non geree", ex);
         notifier.notifyError("Erreur interne (500)", ex.toString());
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur : voir les logs.");
         pd.setTitle("Erreur interne");
         return pd;
+    }
+
+    /** Deconnexion du client pendant l'ecriture de la reponse (Tomcat ClientAbortException, Spring async...). */
+    static boolean isClientDisconnect(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof AsyncRequestNotUsableException
+                    || "ClientAbortException".equals(t.getClass().getSimpleName())) {
+                return true;
+            }
+            String message = t.getMessage();
+            if (t instanceof IOException && message != null
+                    && (message.contains("Broken pipe") || message.contains("Connection reset by peer")
+                    || message.contains("connexion etablie a ete abandonnee"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static class ServiceUnavailableException extends RuntimeException {

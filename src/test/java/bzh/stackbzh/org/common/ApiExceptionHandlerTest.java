@@ -117,4 +117,36 @@ class ApiExceptionHandlerTest {
         mvc.perform(post("/routing/matrix").contentType(MediaType.APPLICATION_JSON).content(three))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    void overlongQueryIsABadRequest() throws Exception {
+        mvc.perform(get("/geocoding/search").param("q", "a".repeat(201)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("trop long")));
+        verify(notifier, never()).notifyError(any(), any());
+    }
+
+    @Test
+    void nonFinitePositionIsABadRequest() throws Exception {
+        mvc.perform(get("/geocoding/search").param("q", "rennes").param("lat", "NaN").param("lon", "-1.6"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void internalIllegalArgumentIsAServerErrorNotAClientError() throws Exception {
+        // Une IAE levee par une bibliotheque ou un bug n'est pas la faute du client : 500 notifie, message masque.
+        when(engine.routeThrough(any())).thenThrow(new IllegalArgumentException("detail interne GraphHopper"));
+        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.detail").value("Erreur interne du serveur : voir les logs."));
+        verify(notifier).notifyError(any(), any());
+    }
+
+    @Test
+    void clientDisconnectIsNotReported() throws Exception {
+        when(engine.routeThrough(any())).thenThrow(new IllegalStateException("ecriture impossible",
+                new java.io.IOException("Broken pipe")));
+        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE));
+        verify(notifier, never()).notifyError(any(), any());
+    }
 }

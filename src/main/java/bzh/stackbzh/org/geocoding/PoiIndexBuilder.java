@@ -29,9 +29,12 @@ final class PoiIndexBuilder {
     private PoiIndexBuilder() {
     }
 
-    /** @param addresses index BAN pour le rattachement aux communes ; null = tags OSM seuls. */
-    static long build(Path osmFile, Directory target, Directory addresses, int workerThreads, LongConsumer progress)
-            throws IOException, XMLStreamException {
+    /**
+     * @param addresses     index BAN pour le rattachement aux communes ; null = tags OSM seuls.
+     * @param previousCount nombre de POI de l'index en service (0 = aucun) : cf. {@link IndexGuard}
+     */
+    static long build(Path osmFile, Directory target, Directory addresses, int workerThreads, long previousCount,
+                      LongConsumer progress) throws IOException, XMLStreamException {
         NearestPlaceIndex places = addresses != null ? loadPlaces(addresses) : null;
         try (IndexWriter writer = GeoEntry.openWriter(target)) {
             long[] count = {0};
@@ -45,6 +48,7 @@ final class PoiIndexBuilder {
                     progress.accept(count[0]);
                 }
             });
+            IndexGuard.checkBeforeCommit("points d'interet", count[0], previousCount);
             GeoEntry.commit(writer);
             log.info("Index des points d'interet construit : {} POI.", count[0]);
             return count[0];

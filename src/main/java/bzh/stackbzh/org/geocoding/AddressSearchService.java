@@ -14,6 +14,7 @@ import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
+import org.apache.lucene.util.IOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -172,7 +173,7 @@ public class AddressSearchService {
                         "Extraction des points d'interet du fichier OSM...");
                 Files.createDirectories(poiIndexPath);
                 PoiIndexBuilder.build(osmFile, poiDirectory(), isReady() ? addressDirectory() : null, poiWorkerThreads,
-                        count -> status.setComponent(POI_COMPONENT, ComponentState.INITIALIZING,
+                        poiCount(), count -> status.setComponent(POI_COMPONENT, ComponentState.INITIALIZING,
                                 "Indexation des points d'interet : " + count + "..."));
                 publishView();
                 markPoiReady();
@@ -188,7 +189,9 @@ public class AddressSearchService {
         status.setComponent(COMPONENT, isReady() ? ComponentState.READY : ComponentState.INITIALIZING,
                 "Construction de l'index d'adresses...");
         Files.createDirectories(addressIndexPath);
-        BanIndexBuilder.build(banFile, addressDirectory(), count -> status.setComponent(COMPONENT,
+        View current = view;
+        long previousCount = current != null ? current.addressCount() : 0;
+        BanIndexBuilder.build(banFile, addressDirectory(), previousCount, count -> status.setComponent(COMPONENT,
                 isReady() ? ComponentState.READY : ComponentState.INITIALIZING, "Indexation des adresses : " + count + "..."));
     }
 
@@ -244,19 +247,29 @@ public class AddressSearchService {
         List<IndexReader> readers = new ArrayList<>();
         boolean hasAddresses = hasCurrentIndex(addressIndexPath);
         boolean hasPois = poiEnabled && hasCurrentIndex(poiIndexPath);
-        if (hasAddresses) {
-            readers.add(DirectoryReader.open(addressDirectory()));
+        MultiReader reader;
+        IndexSearcher searcher;
+        long addresses;
+        long pois;
+        try {
+            if (hasAddresses) {
+                readers.add(DirectoryReader.open(addressDirectory()));
+            }
+            if (hasPois) {
+                readers.add(DirectoryReader.open(poiDirectory()));
+            }
+            if (readers.isEmpty()) {
+                return;
+            }
+            reader = new MultiReader(readers.toArray(new IndexReader[0]), true);
+            searcher = new IndexSearcher(reader);
+            addresses = searcher.count(new TermQuery(new Term(GeoEntry.FIELD_KIND, GeoKind.HOUSENUMBER.apiName())));
+            pois = searcher.count(new TermQuery(new Term(GeoEntry.FIELD_KIND, GeoKind.POI.apiName())));
+        } catch (IOException | RuntimeException e) {
+            // Sans cela, un lecteur deja ouvert (adresses) fuyait quand l'ouverture du second (POI) echouait.
+            IOUtils.closeWhileHandlingException(readers);
+            throw e;
         }
-        if (hasPois) {
-            readers.add(DirectoryReader.open(poiDirectory()));
-        }
-        if (readers.isEmpty()) {
-            return;
-        }
-        MultiReader reader = new MultiReader(readers.toArray(new IndexReader[0]), true);
-        IndexSearcher searcher = new IndexSearcher(reader);
-        long addresses = searcher.count(new TermQuery(new Term(GeoEntry.FIELD_KIND, GeoKind.HOUSENUMBER.apiName())));
-        long pois = searcher.count(new TermQuery(new Term(GeoEntry.FIELD_KIND, GeoKind.POI.apiName())));
         View previous = view;
         view = new View(reader, searcher, addresses, pois, hasPois);
         log.info("Index de recherche en service : {} adresses, {} POI.", addresses, pois);

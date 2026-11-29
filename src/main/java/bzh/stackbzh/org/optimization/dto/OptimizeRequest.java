@@ -3,6 +3,7 @@ package bzh.stackbzh.org.optimization.dto;
 import bzh.stackbzh.org.routing.dto.Coordinate;
 import bzh.stackbzh.org.routing.dto.GeometryFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
@@ -27,7 +28,7 @@ public record OptimizeRequest(
 
         @Schema(description = "Capacite par vehicule (memes unites que `demand`). Null = illimite.",
                 example = "10", nullable = true)
-        Integer vehicleCapacity,
+        @Min(0) Integer vehicleCapacity,
 
         @Schema(description = "Heure de depart ESTIMEE du depot (ISO-8601 LocalDateTime, heure locale, sans fuseau). "
                 + "C'est l'origine des temps de toute la tournee : les heures d'arrivee/depart de chaque arret en "
@@ -75,16 +76,17 @@ public record OptimizeRequest(
         @Schema(description = "Points a visiter, independants les uns des autres : le solveur est libre de les "
                 + "ordonner comme il veut. Chaque point peut porter une duree de service et une fenetre horaire "
                 + "optionnelles. Peut etre vide (ou absent) si `shipments` est fourni, mais la requete doit "
-                + "contenir AU MOINS un point ou une mission.",
+                + "contenir AU MOINS un point ou une mission. 1000 points au plus (visites + "
+                + "extremites de missions, depot compris dans le plafond de matrice `app.routing.max-matrix-points`).",
                 nullable = true)
-        List<@Valid VisitDto> visits,
+        @Size(max = 1000) List<@Valid VisitDto> visits,
 
         @Schema(description = "MISSIONS APPAIREES (chargement -> enlevement), facultatives. A utiliser quand une "
                 + "marchandise doit etre chargee a un endroit puis deposee a un autre : l'API garantit alors que "
                 + "les deux arrets sont sur le MEME vehicule et que le chargement passe AVANT l'enlevement. "
                 + "Peuvent etre melangees librement avec `visits`. Omises = comportement historique, a l'identique.",
                 nullable = true)
-        List<@Valid ShipmentDto> shipments) {
+        @Size(max = 500) List<@Valid ShipmentDto> shipments) {
 
     public int resolvedVehicleCount() {
         return vehicleCount == null || vehicleCount < 1 ? 1 : vehicleCount;

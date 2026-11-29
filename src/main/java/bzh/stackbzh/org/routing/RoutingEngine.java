@@ -1,6 +1,7 @@
 package bzh.stackbzh.org.routing;
 
 import bzh.stackbzh.org.common.DataPaths;
+import bzh.stackbzh.org.common.Errors;
 import bzh.stackbzh.org.status.ComponentState;
 import bzh.stackbzh.org.status.StatusRegistry;
 import com.graphhopper.GHRequest;
@@ -36,14 +37,31 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+/**
+ * Moteur de routing GraphHopper embarque.
+ *
+ * <p><b>Cycle de vie du graphe.</b> Le graphe en service est un {@link LoadedGraph} a compteur de references :
+ * chaque operation le prend ({@link #withGraph}) puis le rend, et une mise a jour ({@link #reload}) ne le ferme
+ * qu'une fois la derniere requete terminee. Avant, {@code reload()} fermait le graphe sous les requetes en cours
+ * (une {@code /dispatch} de 60 s lancee juste avant la bascule hebdomadaire finissait en 500). Les lectures ne
+ * prennent jamais le verrou des ecritures : une reconstruction de plusieurs minutes ne bloque aucun thread HTTP,
+ * elle les fait repondre 503.</p>
+ */
 @Component
 public class RoutingEngine {
 
     private static final Logger log = LoggerFactory.getLogger(RoutingEngine.class);
     public static final String COMPONENT = "Routing";
+
+    /** Duree maximale d'attente des requetes en cours avant de supprimer le cache d'un graphe remplace. */
+    private static final long DRAIN_TIMEOUT_SECONDS = 180;
 
     private final String osmFile;
     private final String graphCache;
@@ -52,10 +70,10 @@ public class RoutingEngine {
     private final double maxSnapDistanceMeters;
     private final StatusRegistry status;
 
+    /** Serialise initialisation, rechargement et arret. Les operations de routage ne le prennent jamais. */
     private final Object lock = new Object();
-    private volatile GraphHopper hopper;
-    private volatile GraphHopper snapFilterHopper;
-    private volatile EdgeFilter snapFilter;
+    /** Graphe en service ; null = pas de donnees, construction en cours ou echec. */
+    private volatile LoadedGraph current;
 
     public RoutingEngine(
             @Value("${app.routing.osm-file}") String osmFile,
@@ -74,25 +92,35 @@ public class RoutingEngine {
 
     public void initialize() {
         synchronized (lock) {
-            this.hopper = buildOrNull(false);
+            current = buildOrNull(false);
         }
     }
 
+    /**
+     * Reconstruit le graphe (mise a jour des donnees). Le routing repond 503 pendant la reconstruction : garder
+     * l'ancien graphe en service doublerait la RAM (deux graphes France). L'ancien graphe n'est ferme qu'une fois
+     * les requetes en cours terminees ; on les attend (borne {@value #DRAIN_TIMEOUT_SECONDS} s) avant de supprimer
+     * son cache.
+     */
     public void reload(boolean reimport) {
         synchronized (lock) {
-            GraphHopper old = this.hopper;
-            this.hopper = null;
+            LoadedGraph old = current;
+            current = null;
             if (old != null) {
-                old.close();
+                old.release();
+                if (!old.awaitClosed(DRAIN_TIMEOUT_SECONDS)) {
+                    log.warn("Des requetes utilisent encore l'ancien graphe apres {} s : il sera ferme a leur fin.",
+                            DRAIN_TIMEOUT_SECONDS);
+                }
             }
             if (reimport) {
                 deleteDirectory(Path.of(graphCache));
             }
-            this.hopper = buildOrNull(true);
+            current = buildOrNull(true);
         }
     }
 
-    private GraphHopper buildOrNull(boolean isReload) {
+    private LoadedGraph buildOrNull(boolean isReload) {
         Path osm = Path.of(osmFile);
         Path cache = Path.of(graphCache);
         boolean hasCache = DataPaths.isNonEmptyDirectory(cache);
@@ -120,19 +148,20 @@ public class RoutingEngine {
                 gh.getCHPreparationHandler().setCHProfiles(new CHProfile(profile));
             }
             gh.importOrLoad();
+            LoadedGraph graph = new LoadedGraph(gh, createSnapFilter(gh));
 
             status.setComponent(COMPONENT, ComponentState.READY, "Graphe routier pret (profil " + profile + ").");
             log.info("GraphHopper pret.");
-            return gh;
+            return graph;
         } catch (Exception e) {
             log.error("Echec de l'initialisation de GraphHopper : routing desactive.", e);
-            status.setComponent(COMPONENT, ComponentState.ERROR, "Echec : " + e.getMessage());
+            status.setComponent(COMPONENT, ComponentState.ERROR, "Echec : " + Errors.describe(e));
             return null;
         }
     }
 
     public boolean isReady() {
-        return hopper != null;
+        return current != null;
     }
 
     public String profileName() {
@@ -141,14 +170,12 @@ public class RoutingEngine {
 
     /** Taille du graphe charge (noeuds / aretes), ou null si le routing n'est pas pret. Sert au compte rendu de mise a jour. */
     public GraphStats graphStats() {
-        GraphHopper gh = hopper;
-        if (gh == null) {
-            return null;
-        }
         try {
-            BaseGraph graph = gh.getBaseGraph();
-            return new GraphStats(graph.getNodes(), graph.getEdges());
-        } catch (Exception e) {
+            return withGraph(g -> {
+                BaseGraph graph = g.hopper().getBaseGraph();
+                return new GraphStats(graph.getNodes(), graph.getEdges());
+            });
+        } catch (RuntimeException e) {
             return null;
         }
     }
@@ -179,16 +206,17 @@ public class RoutingEngine {
     }
 
     private ResponsePath bestPath(double fromLat, double fromLon, double toLat, double toLon, boolean withPoints) {
-        GraphHopper gh = ensureReady();
-        GHRequest req = new GHRequest(fromLat, fromLon, toLat, toLon).setProfile(profile);
-        // Les instructions de navigation ne sont jamais exposees : inutile de les calculer.
-        req.putHint(Parameters.Routing.INSTRUCTIONS, false);
-        req.putHint(Parameters.Routing.CALC_POINTS, withPoints);
-        GHResponse rsp = gh.route(req);
-        if (rsp.hasErrors()) {
-            throw toRoutingFailure(rsp.getErrors());
-        }
-        return rsp.getBest();
+        return withGraph(g -> {
+            GHRequest req = new GHRequest(fromLat, fromLon, toLat, toLon).setProfile(profile);
+            // Les instructions de navigation ne sont jamais exposees : inutile de les calculer.
+            req.putHint(Parameters.Routing.INSTRUCTIONS, false);
+            req.putHint(Parameters.Routing.CALC_POINTS, withPoints);
+            GHResponse rsp = g.hopper().route(req);
+            if (rsp.hasErrors()) {
+                throw toRoutingFailure(rsp.getErrors());
+            }
+            return rsp.getBest();
+        });
     }
 
     /**
@@ -205,40 +233,54 @@ public class RoutingEngine {
     }
 
     public PointCheck checkPoint(double lat, double lon) {
-        GraphHopper gh = ensureReady();
-        Snap snap = gh.getLocationIndex().findClosest(lat, lon, snapFilter(gh));
-        if (snap == null || !snap.isValid()) {
-            return new PointCheck(PointStatus.UNROUTABLE, Double.NaN);
-        }
-        double distance = snap.getQueryDistance();
-        if (maxSnapDistanceMeters > 0 && distance > maxSnapDistanceMeters) {
-            return new PointCheck(PointStatus.TOO_FAR, distance);
-        }
-        return new PointCheck(PointStatus.OK, distance);
-    }
-
-    private EdgeFilter snapFilter(GraphHopper gh) {
-        if (snapFilterHopper != gh) {
-            synchronized (lock) {
-                if (snapFilterHopper != gh) {
-                    Weighting weighting = gh.createWeighting(gh.getProfile(profile), new PMap());
-                    BooleanEncodedValue inSubnetwork =
-                            gh.getEncodingManager().getBooleanEncodedValue(Subnetwork.key(profile));
-                    snapFilter = new DefaultSnapFilter(weighting, inSubnetwork);
-                    snapFilterHopper = gh;
-                }
+        return withGraph(g -> {
+            Snap snap = g.hopper().getLocationIndex().findClosest(lat, lon, g.snapFilter());
+            if (snap == null || !snap.isValid()) {
+                return new PointCheck(PointStatus.UNROUTABLE, Double.NaN);
             }
-        }
-        return snapFilter;
+            double distance = snap.getQueryDistance();
+            if (maxSnapDistanceMeters > 0 && distance > maxSnapDistanceMeters) {
+                return new PointCheck(PointStatus.TOO_FAR, distance);
+            }
+            return new PointCheck(PointStatus.OK, distance);
+        });
     }
 
-    private GraphHopper ensureReady() {
-        GraphHopper gh = hopper;
-        if (gh == null) {
-            throw new RoutingException("Moteur de routing indisponible : "
-                    + "fichier OSM manquant ou graphe non construit (voir data/README.md).");
+    /** Meme filtre que le routage : un point rattache a un ilot deconnecte (sous-reseau) est refuse. */
+    private EdgeFilter createSnapFilter(GraphHopper gh) {
+        Weighting weighting = gh.createWeighting(gh.getProfile(profile), new PMap());
+        BooleanEncodedValue inSubnetwork = gh.getEncodingManager().getBooleanEncodedValue(Subnetwork.key(profile));
+        return new DefaultSnapFilter(weighting, inSubnetwork);
+    }
+
+    /**
+     * Execute {@code work} sur le graphe en service, garde ouvert pendant tout l'appel meme si une mise a jour le
+     * remplace entre-temps.
+     *
+     * @throws RoutingException si aucun graphe n'est charge (503)
+     */
+    <T> T withGraph(Function<LoadedGraph, T> work) {
+        LoadedGraph graph = acquire();
+        try {
+            return work.apply(graph);
+        } finally {
+            graph.release();
         }
-        return gh;
+    }
+
+    private LoadedGraph acquire() {
+        while (true) {
+            LoadedGraph graph = current;
+            if (graph == null) {
+                throw new RoutingException("Moteur de routing indisponible : "
+                        + "fichier OSM manquant ou graphe non construit (voir data/README.md).");
+            }
+            if (graph.tryAcquire()) {
+                return graph;
+            }
+            // Ce graphe est en cours de fermeture, `current` a donc deja change : on relit.
+            Thread.onSpinWait();
+        }
     }
 
     private static double[][] toGeometry(PointList points) {
@@ -269,8 +311,71 @@ public class RoutingEngine {
 
     @PreDestroy
     void close() {
-        if (hopper != null) {
-            hopper.close();
+        synchronized (lock) {
+            LoadedGraph graph = current;
+            current = null;
+            if (graph != null) {
+                graph.release();
+            }
+        }
+    }
+
+    /**
+     * Un graphe charge, son filtre de rattachement, et un compteur de references : 1 pour le moteur tant que ce
+     * graphe est en service, +1 par operation en cours. Le graphe est ferme quand le compteur tombe a 0.
+     */
+    static final class LoadedGraph {
+        private final GraphHopper hopper;
+        private final EdgeFilter snapFilter;
+        private final AtomicInteger refs = new AtomicInteger(1);
+        private final CountDownLatch closed = new CountDownLatch(1);
+
+        LoadedGraph(GraphHopper hopper, EdgeFilter snapFilter) {
+            this.hopper = hopper;
+            this.snapFilter = snapFilter;
+        }
+
+        GraphHopper hopper() {
+            return hopper;
+        }
+
+        EdgeFilter snapFilter() {
+            return snapFilter;
+        }
+
+        boolean tryAcquire() {
+            while (true) {
+                int count = refs.get();
+                if (count <= 0) {
+                    return false;
+                }
+                if (refs.compareAndSet(count, count + 1)) {
+                    return true;
+                }
+            }
+        }
+
+        void release() {
+            if (refs.decrementAndGet() == 0) {
+                try {
+                    hopper.close();
+                } finally {
+                    closed.countDown();
+                }
+            }
+        }
+
+        boolean awaitClosed(long timeoutSeconds) {
+            try {
+                return closed.await(timeoutSeconds, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+
+        boolean isClosed() {
+            return closed.getCount() == 0;
         }
     }
 

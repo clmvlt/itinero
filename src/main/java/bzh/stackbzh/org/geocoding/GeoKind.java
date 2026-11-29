@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.geocoding;
 
+import bzh.stackbzh.org.common.InvalidRequestException;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -27,7 +28,7 @@ public enum GeoKind {
         return Arrays.stream(values())
                 .filter(k -> k.apiName.equalsIgnoreCase(name.trim()))
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Type de resultat inconnu : '" + name.trim()
+                .orElseThrow(() -> new InvalidRequestException("Type de resultat inconnu : '" + name.trim()
                         + "'. Valeurs possibles : housenumber, street, municipality, poi."));
     }
 
