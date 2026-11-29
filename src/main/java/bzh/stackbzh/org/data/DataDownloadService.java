@@ -5,6 +5,7 @@ import bzh.stackbzh.org.status.StatusRegistry;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -97,6 +98,7 @@ public class DataDownloadService {
     private final Duration retryDelay;
     private final Duration stallTimeout;
 
+    @Autowired
     public DataDownloadService(StatusRegistry status,
                                @Value("${app.data.download.max-attempts:5}") int maxAttempts,
                                @Value("${app.data.download.retry-delay-seconds:15}") long retryDelaySeconds,
