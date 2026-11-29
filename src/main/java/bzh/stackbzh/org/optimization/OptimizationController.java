@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.optimization;
 
+import bzh.stackbzh.org.common.ConcurrencyLimiter;
 import bzh.stackbzh.org.optimization.dto.DispatchRequest;
 import bzh.stackbzh.org.optimization.dto.DispatchResponse;
 import bzh.stackbzh.org.optimization.dto.OptimizeRequest;
@@ -10,6 +11,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -32,13 +34,21 @@ import org.springframework.web.bind.annotation.RestController;
         AVANT l'enlevement. Une requete sans `shipments` se comporte exactement comme avant.
 
         Les deux s'appuient sur le moteur de routing pour la matrice de temps reels : si le routing est \
-        indisponible, elles renvoient 503.""")
+        indisponible, elles renvoient 503.
+
+        **Concurrence** : au plus `app.optimization.max-concurrent-solves` (defaut 4) resolutions en meme temps, \
+        `/optimize` et `/dispatch` confondus. Au-dela : **429** immediat, en-tete `Retry-After` (secondes). \
+        Une resolution occupe un thread pendant tout son budget (jusqu'a 60 s) : sans cette limite, les requetes \
+        s'empilaient jusqu'a bloquer tout le serveur HTTP.""")
 public class OptimizationController {
 
     private final OptimizationService service;
+    private final ConcurrencyLimiter solverLimiter;
 
-    public OptimizationController(OptimizationService service) {
+    public OptimizationController(OptimizationService service,
+                                  @Value("${app.optimization.max-concurrent-solves:4}") int maxConcurrentSolves) {
         this.service = service;
+        this.solverLimiter = new ConcurrencyLimiter("optimisation(s)", maxConcurrentSolves);
     }
 
     @PostMapping("/optimize")
@@ -163,11 +173,17 @@ public class OptimizationController {
                     content = @Content),
             @ApiResponse(responseCode = "422", description = "Deux points rattaches au reseau routier ne sont relies par "
                     + "aucune route (ex : ile sans liaison) : la reponse le designe", content = @Content),
+            @ApiResponse(responseCode = "429", description = TOO_MANY, content = @Content),
             @ApiResponse(responseCode = "503", description = "Routing indisponible (matrice non calculable)", content = @Content)
     })
     public OptimizeResponse optimize(@Valid @RequestBody OptimizeRequest request) {
-        return service.optimize(request);
+        try (ConcurrencyLimiter.Permit permit = solverLimiter.acquire()) {
+            return service.optimize(request);
+        }
     }
+
+    private static final String TOO_MANY = "Trop de resolutions en cours (`app.optimization.max-concurrent-solves`, "
+            + "/optimize et /dispatch confondus) : reessayer apres le delai de l'en-tete `Retry-After`";
 
     @PostMapping("/dispatch")
     @Operation(summary = "Repartir N points en K tournees equilibrees en duree (repartition automatique)",
@@ -266,9 +282,12 @@ public class OptimizationController {
             @ApiResponse(responseCode = "422", description = "Deux points rattaches au reseau routier ne sont relies par "
                     + "aucune route (ex : ile sans liaison) : la reponse le designe", content = @Content),
             @ApiResponse(responseCode = "503", description = "Routing indisponible (matrice non calculable : donnees "
-                    + "absentes ou graphe en cours de (re)construction)", content = @Content)
+                    + "absentes ou graphe en cours de (re)construction)", content = @Content),
+            @ApiResponse(responseCode = "429", description = TOO_MANY, content = @Content)
     })
     public DispatchResponse dispatch(@Valid @RequestBody DispatchRequest request) {
-        return service.dispatch(request);
+        try (ConcurrencyLimiter.Permit permit = solverLimiter.acquire()) {
+            return service.dispatch(request);
+        }
     }
 }

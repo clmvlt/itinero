@@ -54,7 +54,13 @@ Les données sont **mises à jour automatiquement** chaque dimanche à 8h (heure
 - **Tableau de bord (état en direct)** : http://localhost:8080/
 - **Swagger UI** : http://localhost:8080/swagger-ui.html
 - **Spec OpenAPI (JSON)** : http://localhost:8080/v3/api-docs
-- **Statut JSON** : http://localhost:8080/status
+- **Statut JSON** : http://localhost:8080/status (toujours 200, pour le tableau de bord)
+- **Santé** : http://localhost:8080/actuator/health — 200 si routing et geocoding sont prêts, 503 sinon
+  (`/actuator/health/liveness`, `/actuator/health/readiness` pour un superviseur)
+- **Métriques Prometheus** : http://localhost:8080/actuator/prometheus
+
+Les traitements lourds sont limités en parallèle (4 résolutions, 4 matrices par défaut) : au-delà, l'API
+répond **429** avec un en-tête `Retry-After`.
 
 La documentation OpenAPI est maintenue exhaustive : chaque endpoint et chaque champ y
 est décrit avec des exemples. C'est la référence à jour de l'API.

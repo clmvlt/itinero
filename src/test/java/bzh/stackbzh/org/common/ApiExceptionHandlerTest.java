@@ -39,7 +39,7 @@ class ApiExceptionHandlerTest {
     @BeforeEach
     void setUp() {
         mvc = MockMvcBuilders
-                .standaloneSetup(new GeocodingController(search), new RoutingController(engine, new MatrixService(engine, 2)))
+                .standaloneSetup(new GeocodingController(search), new RoutingController(engine, new MatrixService(engine, 2), 4))
                 .setControllerAdvice(new ApiExceptionHandler(notifier))
                 .defaultRequest(get("/").accept(MediaType.APPLICATION_JSON))
                 .build();
@@ -140,6 +140,17 @@ class ApiExceptionHandlerTest {
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.detail").value("Erreur interne du serveur : voir les logs."));
         verify(notifier).notifyError(any(), any(), any());
+    }
+
+    @Test
+    void busyServerAnswers429WithRetryAfterAndIsNotReported() throws Exception {
+        when(engine.routeThrough(any())).thenThrow(new ConcurrencyLimiter.TooManyRequestsException("Serveur occupe"));
+        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Retry-After", String.valueOf(ConcurrencyLimiter.RETRY_AFTER_SECONDS)))
+                .andExpect(jsonPath("$.detail").value("Serveur occupe"));
+        verify(notifier, never()).notifyError(any(), any(), any());
     }
 
     @Test

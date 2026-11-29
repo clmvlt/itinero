@@ -13,7 +13,7 @@
 
     <groupId>bzh.stackbzh</groupId>
     <artifactId>spring-org</artifactId>
-    <version>0.1.0</version>
+    <version>0.5.0</version>
     <name>spring-org</name>
     <description>API locale d'optimisation de tournees et de recherche d'adresse (routing + VRP + geocoding)</description>
 
@@ -34,6 +34,16 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- Exploitation : /actuator/health (503 si un moteur est indisponible), /actuator/prometheus -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
 
         <!-- Documentation OpenAPI / Swagger UI -->

@@ -126,7 +126,7 @@ public class RoutingEngine {
         boolean hasCache = DataPaths.isNonEmptyDirectory(cache);
 
         if (!Files.exists(osm) && !hasCache) {
-            String msg = "Fichier OSM absent (" + osm.toAbsolutePath() + "). Voir data/README.md.";
+            String msg = "Fichier OSM absent (" + osm + "). Voir data/README.md.";
             log.warn("Routing DESACTIVE : {}", msg);
             status.setComponent(COMPONENT, ComponentState.DISABLED, msg);
             return null;

@@ -39,6 +39,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.Timer;
 import java.util.concurrent.ExecutionException;
 import java.util.stream.IntStream;
 
@@ -484,14 +486,21 @@ public class OptimizationService {
             builder.withConfigOverride(new SolverConfigOverride()
                     .withTerminationSpentLimit(spentLimit));
         }
+        Timer.Sample sample = Timer.start();
         SolverJob<VehicleRoutePlan> job = builder.run();
         try {
             return job.getFinalBestSolution();
         } catch (InterruptedException e) {
+            // Thread HTTP interrompu (arret du serveur) : le solveur ne doit pas continuer seul jusqu'a son budget.
+            job.terminateEarly();
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Optimisation interrompue", e);
         } catch (ExecutionException e) {
             throw new IllegalStateException("Echec de l'optimisation", e);
+        } finally {
+            sample.stop(Metrics.timer("itinero.optimization.solve", "budget",
+                    spentLimit == null ? "global" : "override"));
+            Metrics.summary("itinero.optimization.visits").record(problem.getVisits().size());
         }
     }
 

@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.routing;
 
+import bzh.stackbzh.org.common.ConcurrencyLimiter;
 import bzh.stackbzh.org.routing.dto.Coordinate;
 import bzh.stackbzh.org.routing.dto.GeometryFormat;
 import bzh.stackbzh.org.routing.dto.MatrixRequest;
@@ -13,6 +14,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -32,10 +34,13 @@ public class RoutingController {
 
     private final RoutingEngine engine;
     private final MatrixService matrixService;
+    private final ConcurrencyLimiter matrixLimiter;
 
-    public RoutingController(RoutingEngine engine, MatrixService matrixService) {
+    public RoutingController(RoutingEngine engine, MatrixService matrixService,
+                             @Value("${app.routing.max-concurrent-matrices:4}") int maxConcurrentMatrices) {
         this.engine = engine;
         this.matrixService = matrixService;
+        this.matrixLimiter = new ConcurrencyLimiter("calcul(s) de matrice", maxConcurrentMatrices);
     }
 
     @GetMapping("/status")
@@ -91,7 +96,9 @@ public class RoutingController {
                     `durationsSeconds[i][j]` = temps pour aller du point i au point j (peut etre asymetrique \
                     a cause des sens uniques ; la diagonale vaut 0).
                     Utilise en amont d'une optimisation. Cout : N*N routages (rapide grace aux Contraction Hierarchies). \
-                    Le nombre de points est plafonne par `app.routing.max-matrix-points` (defaut 1000).""")
+                    Le nombre de points est plafonne par `app.routing.max-matrix-points` (defaut 1000). \
+                    Au plus `app.routing.max-concurrent-matrices` (defaut 4) matrices sont calculees en meme temps : \
+                    au-dela, **429** immediat avec un en-tete `Retry-After` (secondes) — reessayer plus tard.""")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Matrice calculee"),
             @ApiResponse(responseCode = "400", description = "Liste de points vide ou invalide (coordonnees hors bornes "
@@ -99,11 +106,16 @@ public class RoutingController {
             @ApiResponse(responseCode = "422", description = "Un point est hors du reseau routier (en mer, hors zone "
                     + "couverte), ou deux points ne sont relies par aucune route : la reponse le designe",
                     content = @Content),
+            @ApiResponse(responseCode = "429", description = "Trop de matrices calculees simultanement "
+                    + "(`app.routing.max-concurrent-matrices`) : reessayer apres le delai de l'en-tete `Retry-After`",
+                    content = @Content),
             @ApiResponse(responseCode = "503", description = "Moteur de routing indisponible", content = @Content)
     })
     public MatrixResponse matrix(@Valid @RequestBody MatrixRequest request) {
-        List<double[]> points = toLatLon(request.points());
-        long[][] durations = matrixService.timeMatrixSeconds(points);
-        return new MatrixResponse(points.size(), durations);
+        try (ConcurrencyLimiter.Permit permit = matrixLimiter.acquire()) {
+            List<double[]> points = toLatLon(request.points());
+            long[][] durations = matrixService.timeMatrixSeconds(points);
+            return new MatrixResponse(points.size(), durations);
+        }
     }
 }

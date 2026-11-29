@@ -4,6 +4,7 @@ import bzh.stackbzh.org.common.Errors;
 import bzh.stackbzh.org.geocoding.dto.AddressResult;
 import bzh.stackbzh.org.status.ComponentState;
 import bzh.stackbzh.org.status.StatusRegistry;
+import io.micrometer.core.instrument.Metrics;
 import jakarta.annotation.PreDestroy;
 import org.apache.lucene.index.DirectoryReader;
 import org.apache.lucene.index.IndexReader;
@@ -109,7 +110,7 @@ public class AddressSearchService {
                     if (Files.exists(banFile)) {
                         buildAddressIndex();
                     } else if (!current) {
-                        String msg = "CSV BAN absent (" + banFile.toAbsolutePath() + ") et aucun index utilisable. Voir data/README.md.";
+                        String msg = "CSV BAN absent (" + banFile + ") et aucun index utilisable. Voir data/README.md.";
                         log.warn("Geocoding DESACTIVE : {}", msg);
                         status.setComponent(COMPONENT, ComponentState.DISABLED, msg);
                         return;
@@ -164,7 +165,7 @@ public class AddressSearchService {
         buildLock.lock();
         try {
             if (!Files.exists(banFile)) {
-                throw new IndexBuildException("CSV BAN introuvable (" + banFile.toAbsolutePath() + ")", null);
+                throw new IndexBuildException("CSV BAN introuvable (" + banFile + ")", null);
             }
             try {
                 buildAddressIndex();
@@ -203,7 +204,7 @@ public class AddressSearchService {
     /** @return l'erreur de construction (deja tracee dans le statut), ou null si l'index est en service. */
     private Exception buildPoi() {
         if (!Files.exists(osmFile)) {
-            String msg = "Fichier OSM absent (" + osmFile.toAbsolutePath() + ") : pas de points d'interet.";
+            String msg = "Fichier OSM absent (" + osmFile + ") : pas de points d'interet.";
             log.warn("POI DESACTIVES : {}", msg);
             status.setComponent(POI_COMPONENT, ComponentState.DISABLED, msg);
             return null;
@@ -384,14 +385,21 @@ public class AddressSearchService {
             }
             int pool = Math.max(MIN_POOL, limit * POOL_PER_RESULT);
             Set<GeoKind> searched = query.searchableKinds(kinds);
-            for (GeoQuery.Tier tier : query.tiers(current.reader(), kinds)) {
-                List<ScoreDoc> hits = collectByKind(current.searcher(), tier.query(), searched, pool, lat, lon);
-                if (!hits.isEmpty()) {
-                    GeoRanker ranker = new GeoRanker(query, tier.everyWordMatched());
-                    return rank(current.searcher(), hits, ranker, limit, lat, lon);
+            int luceneSearches = 0;
+            try {
+                for (GeoQuery.Tier tier : query.tiers(current.reader(), kinds)) {
+                    List<ScoreDoc> hits = collectByKind(current.searcher(), tier.query(), searched, pool, lat, lon);
+                    luceneSearches += searched.size();
+                    if (!hits.isEmpty()) {
+                        GeoRanker ranker = new GeoRanker(query, tier.everyWordMatched());
+                        return rank(current.searcher(), hits, ranker, limit, lat, lon);
+                    }
                 }
+                return List.of();
+            } finally {
+                // Recherches Lucene par appel (paliers x natures) : l'indicateur du cout d'une frappe, cf. lot perf.
+                Metrics.summary("itinero.geocoding.lucene.searches").record(luceneSearches);
             }
-            return List.of();
         } catch (IOException e) {
             throw new IllegalStateException("Erreur lors de la recherche d'adresse", e);
         } finally {

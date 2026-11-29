@@ -63,11 +63,18 @@ app:
     # Nombre maximal de points d'une matrice de temps (/routing/matrix, /optimization/*). Cout
     # quadratique : 1000 points = 1 million de routages. Au-dela : 400.
     max-matrix-points: ${APP_MAX_MATRIX_POINTS:1000}
+    # Matrices (POST /routing/matrix) calculees en meme temps. Au-dela : 429 + Retry-After, sans attendre.
+    # 0 = illimite.
+    max-concurrent-matrices: ${APP_MAX_CONCURRENT_MATRICES:4}
   optimization:
     # Fuseau des heures echangees (departureTime, fenetres horaires, heures de la reponse : LocalDateTime sans
     # offset). Sert a la valeur par defaut de departureTime ("maintenant" dans ce fuseau, et non celui de la JVM :
     # un serveur en UTC decalait tout de 1 a 2 h) et aux durees qui traversent un changement d'heure.
     zone: ${APP_OPTIMIZATION_ZONE:Europe/Paris}
+    # Resolutions Timefold simultanees (/optimize et /dispatch confondus). Une resolution occupe un thread pendant tout
+    # son budget (jusqu'a 60 s) : au-dela de cette limite, 429 + Retry-After immediat au lieu d'empiler les requetes
+    # jusqu'a bloquer tout le serveur HTTP. 0 = illimite.
+    max-concurrent-solves: ${APP_MAX_CONCURRENT_SOLVES:4}
     # Attente maximale toleree (en secondes) devant une fenetre horaire pas encore ouverte.
     # Au-dela, l'arret est considere comme ne correspondant pas au creneau (contrainte dure :
     # le solveur reordonne pour l'eviter, sinon feasible=false + timeWindowStatus=WAITING_TOO_LONG).
@@ -128,6 +135,38 @@ timefold:
   solver:
     termination:
       spent-limit: 1s
+
+# ---------------------------------------------------------------------------
+# Exploitation (Spring Boot Actuator)
+#   /actuator/health            : 200 si routing ET geocoding sont prets, 503 sinon (chargement, donnees absentes,
+#                                 erreur). Detail par moteur : routing, geocoding, poi (facultatif, ne degrade pas).
+#   /actuator/health/liveness   : le processus repond (pour un redemarrage automatique).
+#   /actuator/health/readiness  : pret a servir (= moteurs charges), pour un load balancer.
+#   /actuator/prometheus        : metriques (http.server.requests par endpoint, itinero.optimization.solve,
+#                                 itinero.matrix.points, itinero.geocoding.lucene.searches, JVM...).
+#   /actuator/info              : version (build-info).
+# ---------------------------------------------------------------------------
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,routing,geocoding
+  info:
+    build:
+      enabled: true
+  health:
+    # L'indicateur standard publierait le chemin absolu du dossier de travail ; l'espace libre est deja controle
+    # avant chaque telechargement (DataDownloadService, echec immediat et compte rendu Discord).
+    diskspace:
+      enabled: false
 
 # ---------------------------------------------------------------------------
 # Documentation OpenAPI / Swagger

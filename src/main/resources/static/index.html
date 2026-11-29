@@ -89,7 +89,7 @@
       </div>
       <table>
         <tr><td>Java</td><td id="java">—</td></tr>
-        <tr><td>PID</td><td id="pid">—</td></tr>
+        <tr><td>Version</td><td id="version">—</td></tr>
         <tr><td>Cœurs CPU</td><td id="cores">—</td></tr>
       </table>
     </div>
@@ -136,8 +136,27 @@
     const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
     return (h?h+'h ':'') + (h||m?m+'m ':'') + sec + 's';
   }
-  function badge(state) {
-    return '<span class="badge ' + (STATE_BADGE[state]||'b-grey') + '"><span class="dot"></span>' + state + '</span>';
+  // Construction DOM : tout texte venu du serveur passe par textContent (jamais innerHTML). Les details d'etat
+  // contiennent des messages d'exception : injectes en HTML, ils pouvaient inserer du balisage dans la page.
+  function el(tag, attrs, ...children) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'style') e.style.cssText = v; else e.setAttribute(k, v);
+    }
+    for (const c of children) {
+      if (c == null || c === false) continue;
+      e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return e;
+  }
+  function fill(id, nodes) {
+    document.getElementById(id).replaceChildren(...nodes);
+  }
+  function badge(state, map) {
+    return el('span', {class: 'badge ' + ((map || STATE_BADGE)[state] || 'b-grey')}, el('span', {class: 'dot'}), state);
+  }
+  function row(label, ...value) {
+    return el('tr', {}, el('td', {}, label), el('td', {}, ...value));
   }
 
   async function tick() {
@@ -157,23 +176,26 @@
       document.getElementById('refreshed').textContent = new Date().toLocaleTimeString('fr-FR');
 
       // Composants
-      document.getElementById('components').innerHTML = (d.components||[]).map(c =>
-        '<div class="comp"><div><div class="name">' + c.name + '</div>' +
-        '<div class="detail">' + (c.detail||'') + '</div></div>' + badge(c.state) + '</div>'
-      ).join('') || '<div class="detail" style="color:var(--muted)">Initialisation…</div>';
+      const comps = (d.components||[]).map(c =>
+        el('div', {class: 'comp'},
+          el('div', {}, el('div', {class: 'name'}, c.name), el('div', {class: 'detail'}, c.detail || '')),
+          badge(c.state)));
+      fill('components', comps.length ? comps
+        : [el('div', {class: 'detail', style: 'color:var(--muted)'}, 'Initialisation…')]);
 
       // Téléchargements
       const dls = (d.downloads||[]).filter(x => !x.done);
       const dlCard = document.getElementById('dl-card');
       if (dls.length) {
         dlCard.style.display = '';
-        document.getElementById('downloads').innerHTML = dls.map(x => {
-          const pct = x.percent >= 0 ? x.percent : 0;
-          return '<div class="dl"><div class="row"><span>' + x.name + '</span>' +
-            '<span class="muted">' + fmtBytes(x.downloadedBytes) + ' / ' + fmtBytes(x.totalBytes) +
-            (x.percent>=0 ? ' · ' + x.percent + '%' : '') + '</span></div>' +
-            '<div class="bar"><span style="width:' + pct + '%"></span></div></div>';
-        }).join('');
+        fill('downloads', dls.map(x => {
+          const pct = x.percent >= 0 ? Math.min(100, Number(x.percent)) : 0;
+          return el('div', {class: 'dl'},
+            el('div', {class: 'row'}, el('span', {}, x.name),
+              el('span', {class: 'muted'}, fmtBytes(x.downloadedBytes) + ' / ' + fmtBytes(x.totalBytes) +
+                (x.percent >= 0 ? ' · ' + x.percent + '%' : ''))),
+            el('div', {class: 'bar'}, el('span', {style: 'width:' + pct + '%'})));
+        }));
       } else {
         dlCard.style.display = 'none';
       }
@@ -186,31 +208,32 @@
       mb.style.width = Math.min(100, j.memUsedPercent) + '%';
       mb.parentElement.className = 'bar' + (j.memUsedPercent > 85 ? '' : ' green');
       document.getElementById('java').textContent = j.javaVersion;
-      document.getElementById('pid').textContent = j.pid;
+      document.getElementById('version').textContent = d.version || '—';
       document.getElementById('cores').textContent = j.cpuCores;
 
       // Données
-      document.getElementById('data').innerHTML = (d.data||[]).map(f =>
-        '<tr><td>' + f.name + ' ' + (f.present ? '<span class="yes">✓</span>' : '<span class="no">✗</span>') +
-        '</td><td>' + (f.present ? (f.sizeBytes>=0 ? fmtBytes(f.sizeBytes) : 'présent') : 'absent') + '</td></tr>'
-      ).join('');
+      fill('data', (d.data||[]).map(f =>
+        el('tr', {},
+          el('td', {}, f.name + ' ', f.present ? el('span', {class: 'yes'}, '✓') : el('span', {class: 'no'}, '✗')),
+          el('td', {}, f.present ? (f.sizeBytes >= 0 ? fmtBytes(f.sizeBytes) : 'présent') : 'absent'))));
 
       // Mise à jour des données (démarrage + cron)
       const u = d.dataUpdate || {};
       const last = u.last;
       const fmtDate = ms => ms ? new Date(ms).toLocaleString('fr-FR') : '—';
-      const lastHtml = last
-        ? '<span class="badge ' + (UPDATE_BADGE[last.state] || 'b-grey') + '"><span class="dot"></span>' + last.state + '</span> ' +
-          last.trigger + ' · ' + fmtDate(last.startedAtMillis) + (last.finishedAtMillis ? ' → ' + fmtDate(last.finishedAtMillis) : ' (en cours)')
-        : 'aucune depuis le démarrage';
-      const nextHtml = u.autoDownload === false
+      const lastCell = last
+        ? [badge(last.state, UPDATE_BADGE), ' ' + last.trigger + ' · ' + fmtDate(last.startedAtMillis) +
+            (last.finishedAtMillis ? ' → ' + fmtDate(last.finishedAtMillis) : ' (en cours)')]
+        : ['aucune depuis le démarrage'];
+      const next = u.autoDownload === false
         ? 'désactivée (auto-download=false)'
         : (u.nextScheduledAtMillis ? fmtDate(u.nextScheduledAtMillis) : '—') + (u.cron ? ' · cron ' + u.cron : '');
-      document.getElementById('update').innerHTML =
-        '<tr><td>Dernière exécution</td><td>' + lastHtml + '</td></tr>' +
-        (last && last.summary ? '<tr><td>Résultat</td><td>' + last.summary + '</td></tr>' : '') +
-        '<tr><td>Prochaine planifiée</td><td>' + nextHtml + '</td></tr>' +
-        '<tr><td>Au démarrage</td><td>' + (u.updateOnStart ? 'oui, si une version plus récente est publiée' : 'non') + '</td></tr>';
+      fill('update', [
+        row('Dernière exécution', ...lastCell),
+        last && last.summary ? row('Résultat', last.summary) : null,
+        row('Prochaine planifiée', next),
+        row('Au démarrage', u.updateOnStart ? 'oui, si une version plus récente est publiée' : 'non')
+      ].filter(Boolean));
 
       if (d.links) {
         document.getElementById('l-swagger').href = d.links.swaggerUi;

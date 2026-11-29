@@ -10,7 +10,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.info.BuildProperties;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,6 +23,7 @@ import java.nio.file.Path;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/status")
@@ -39,6 +42,10 @@ public class StatusController {
     private final boolean autoDownload;
     private final boolean updateOnStart;
     private final String updateCron;
+    private final String version;
+
+    /** Moteurs indispensables : desactives (donnees absentes), l'API ne rend pas son service. Les POI sont facultatifs. */
+    private static final Set<String> CORE_COMPONENTS = Set.of(RoutingEngine.COMPONENT, AddressSearchService.COMPONENT);
 
     public StatusController(StatusRegistry registry, RoutingEngine routingEngine,
                             AddressSearchService addressSearchService,
@@ -49,7 +56,8 @@ public class StatusController {
                             @Value("${app.geocoding.poi.index-dir:data/poi-index}") String poiIndexDir,
                             @Value("${app.data.auto-download}") boolean autoDownload,
                             @Value("${app.data.update-on-start:true}") boolean updateOnStart,
-                            @Value("${app.data.update-cron}") String updateCron) {
+                            @Value("${app.data.update-cron}") String updateCron,
+                            ObjectProvider<BuildProperties> buildProperties) {
         this.registry = registry;
         this.routingEngine = routingEngine;
         this.addressSearchService = addressSearchService;
@@ -61,6 +69,8 @@ public class StatusController {
         this.autoDownload = autoDownload;
         this.updateOnStart = updateOnStart;
         this.updateCron = updateCron;
+        BuildProperties build = buildProperties.getIfAvailable();
+        this.version = build != null ? build.getVersion() : "dev";
     }
 
     @GetMapping
@@ -69,7 +79,10 @@ public class StatusController {
                     + "presence/taille des fichiers de donnees et objet `dataUpdate` (configuration de la mise a jour "
                     + "automatique des donnees, prochaine execution planifiee, derniere execution avec son declencheur, "
                     + "son etat et un resume par jeu de donnees). Le tableau de bord '/' interroge cet endpoint toutes "
-                    + "les 2 s. Toujours 200, meme quand des briques sont indisponibles (voir `status` et `components`).")
+                    + "les 2 s. Toujours 200, meme quand des briques sont indisponibles (voir `status` et `components`) : "
+                    + "pour un controle par code HTTP (superviseur, load balancer), utiliser `GET /actuator/health` "
+                    + "(503 tant que routing et geocoding ne sont pas prets). Aucun PID ni chemin absolu n'est expose "
+                    + "(seulement les noms de fichiers).")
     @ApiResponses(@ApiResponse(responseCode = "200", description = "Etat courant de l'API."))
     public StatusResponse status() {
         List<StatusRegistry.ComponentInfo> comps = registry.components();
@@ -96,7 +109,6 @@ public class StatusController {
         long used = rt.totalMemory() - rt.freeMemory();
         JvmDto jvm = new JvmDto(
                 System.getProperty("java.version"),
-                ProcessHandle.current().pid(),
                 rt.availableProcessors(),
                 used,
                 rt.maxMemory(),
@@ -107,7 +119,7 @@ public class StatusController {
 
         LinksDto links = new LinksDto("/swagger-ui.html", "/v3/api-docs");
 
-        return new StatusResponse("spring-org", overall, uptime, registry.startedAtMillis(),
+        return new StatusResponse("spring-org", version, overall, uptime, registry.startedAtMillis(),
                 routingEngine.profileName(), addressSearchService.documentCount(), addressSearchService.poiCount(),
                 jvm, components, downloads, data, dataUpdate(), links);
     }
@@ -131,7 +143,15 @@ public class StatusController {
         }
     }
 
-    private static String computeOverall(List<StatusRegistry.ComponentInfo> comps) {
+    /**
+     * ERROR quelque part -> DEGRADED ; chargement en cours -> STARTING ; moteur indispensable desactive (donnees
+     * absentes) -> DEGRADED ; sinon UP. Avant, des moteurs tous DISABLED donnaient « UP » alors que chaque appel
+     * metier repondait 503.
+     */
+    static String computeOverall(List<StatusRegistry.ComponentInfo> comps) {
+        if (comps.isEmpty()) {
+            return "STARTING";
+        }
         boolean anyError = comps.stream().anyMatch(c -> c.state() == ComponentState.ERROR);
         if (anyError) {
             return "DEGRADED";
@@ -140,26 +160,40 @@ public class StatusController {
                 c.state() == ComponentState.WAITING
                         || c.state() == ComponentState.DOWNLOADING
                         || c.state() == ComponentState.INITIALIZING);
-        return anyLoading ? "STARTING" : "UP";
+        if (anyLoading) {
+            return "STARTING";
+        }
+        boolean coreDisabled = comps.stream()
+                .anyMatch(c -> CORE_COMPONENTS.contains(c.name()) && c.state() == ComponentState.DISABLED);
+        return coreDisabled ? "DEGRADED" : "UP";
     }
 
     private static DataFileDto dataFile(String label, String path) {
         Path p = Path.of(path);
         boolean present = Files.isRegularFile(p);
         long size = present ? DataDownloadService.sizeQuietly(p) : -1;
-        return new DataFileDto(label, p.toString(), present, size);
+        return new DataFileDto(label, fileName(p), present, size);
     }
 
     private static DataFileDto dataDir(String label, String path) {
         Path p = Path.of(path);
-        return new DataFileDto(label, p.toString(), DataPaths.isNonEmptyDirectory(p), -1);
+        return new DataFileDto(label, fileName(p), DataPaths.isNonEmptyDirectory(p), -1);
+    }
+
+    /** Nom seul : l'arborescence du serveur n'a pas a etre publiee. */
+    private static String fileName(Path p) {
+        Path name = p.getFileName();
+        return name != null ? name.toString() : p.toString();
     }
 
     @Schema(description = "Etat complet de l'API (reponse de GET /status).")
     public record StatusResponse(
             @Schema(description = "Nom de l'application.", example = "spring-org") String application,
-            @Schema(description = "Etat global : UP (tout est pret), STARTING (chargement/telechargement en cours), "
-                    + "DEGRADED (au moins un sous-systeme en erreur).", example = "UP",
+            @Schema(description = "Version de l'API (build Maven ; `dev` hors build).", example = "0.5.0") String version,
+            @Schema(description = "Etat global : UP (routing et geocoding prets), STARTING (chargement/telechargement "
+                    + "en cours, ou aucun composant encore enregistre), DEGRADED (un sous-systeme en erreur, ou routing/"
+                    + "geocoding desactive faute de donnees). Les points d'interet desactives ne degradent pas l'etat.",
+                    example = "UP",
                     allowableValues = {"UP", "STARTING", "DEGRADED"}) String status,
             @Schema(description = "Temps ecoule depuis le demarrage, en secondes.", example = "3600") long uptimeSeconds,
             @Schema(description = "Horodatage du demarrage (epoch millis).", example = "1757491200000") long startedAtMillis,
@@ -196,16 +230,16 @@ public class StatusController {
     @Schema(description = "Fichier ou dossier de donnees.")
     public record DataFileDto(
             @Schema(description = "Libelle.", example = "Reseau routier (OSM)") String name,
-            @Schema(description = "Chemin local.", example = "data/france-latest.osm.pbf") String path,
+            @Schema(description = "Nom du fichier ou du dossier (sans chemin : l'arborescence du serveur n'est pas exposee).",
+                    example = "france-latest.osm.pbf") String path,
             @Schema(description = "Present sur le disque.", example = "true") boolean present,
             @Schema(description = "Taille en octets (-1 pour un dossier ou si absent).", example = "5024490959") long sizeBytes) {
     }
 
     @Schema(description = "Informations sur la JVM.")
     public record JvmDto(
-            @Schema(example = "17.0.12") String javaVersion,
-            @Schema(example = "12345") long pid,
-            @Schema(example = "8") int cpuCores,
+            @Schema(description = "Version de Java.", example = "21.0.5") String javaVersion,
+            @Schema(description = "Nombre de coeurs disponibles.", example = "8") int cpuCores,
             @Schema(description = "Memoire heap utilisee (octets).", example = "4294967296") long memUsedBytes,
             @Schema(description = "Memoire heap maximale (octets).", example = "17179869184") long memMaxBytes,
             @Schema(description = "Pourcentage de heap utilise.", example = "25") int memUsedPercent) {

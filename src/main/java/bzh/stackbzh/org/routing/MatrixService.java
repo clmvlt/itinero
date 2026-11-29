@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.routing;
 
+import io.micrometer.core.instrument.Metrics;
 import bzh.stackbzh.org.common.InvalidRequestException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -26,6 +27,8 @@ public class MatrixService {
             throw new InvalidRequestException("Trop de points pour une matrice de temps : " + n
                     + " (maximum " + maxPoints + ", app.routing.max-matrix-points).");
         }
+        // Metrique : taille des matrices demandees (cout quadratique), cf. /actuator/prometheus.
+        Metrics.summary("itinero.matrix.points").record(n);
         long[][] matrix = new long[n][n];
         IntStream.range(0, n).parallel().forEach(i -> {
             double[] from = points.get(i);

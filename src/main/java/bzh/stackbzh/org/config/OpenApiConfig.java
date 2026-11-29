@@ -4,18 +4,25 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Contact;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.info.License;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.info.BuildProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
 public class OpenApiConfig {
 
+    /**
+     * La version vient du build Maven ({@code META-INF/build-info.properties}, goal {@code build-info}) : avant, elle
+     * etait ecrite a la main (0.4.0) et divergeait du pom (0.1.0). {@code dev} quand l'application tourne sans build.
+     */
     @Bean
-    public OpenAPI springOrgOpenAPI() {
+    public OpenAPI springOrgOpenAPI(ObjectProvider<BuildProperties> buildProperties) {
+        BuildProperties build = buildProperties.getIfAvailable();
         return new OpenAPI()
                 .info(new Info()
                         .title("spring-org API")
-                        .version("0.4.0")
+                        .version(build != null ? build.getVersion() : "dev")
                         .description("""
                                 API **100 % locale** (aucune dependance a une API externe a l'execution) reunissant trois briques :
 
@@ -49,7 +56,18 @@ public class OpenApiConfig {
                                 - `200` succes
                                 - `400` requete invalide (validation des champs, parametre non numerique, coordonnees hors bornes)
                                 - `422` requete correcte mais sans solution (point en mer, aucune route entre deux points) : inutile de reessayer
+                                - `429` trop de traitements lourds simultanes (resolutions `/optimization/*`, matrices \
+                                `/routing/matrix`) : reessayer apres le delai de l'en-tete `Retry-After` (secondes)
+                                - `500` erreur interne imprevue (detail dans les logs du serveur uniquement)
                                 - `503` sous-systeme indisponible (donnees absentes / en cours de (re)construction)
+
+                                ### Exploitation
+                                - `GET /status` : etat detaille pour le tableau de bord `/` (toujours 200).
+                                - `GET /actuator/health` : **200 si routing et geocoding sont prets, 503 sinon** (detail par \
+                                moteur : `routing`, `geocoding`, `poi`) ; `/actuator/health/liveness` et `/actuator/health/readiness` \
+                                pour un superviseur ou un load balancer.
+                                - `GET /actuator/prometheus` : metriques (requetes HTTP par endpoint, duree des resolutions, \
+                                taille des matrices, recherches Lucene par appel, JVM).
                                 """)
                         .contact(new Contact().name("StackBZH"))
                         .license(new License().name("Proprietaire")));

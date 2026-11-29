@@ -33,6 +33,18 @@ public class ApiExceptionHandler {
         this.notifier = notifier;
     }
 
+    /** Limite de traitements simultanes atteinte : le client doit reessayer plus tard. Pas une panne : pas de notification. */
+    @ExceptionHandler(ConcurrencyLimiter.TooManyRequestsException.class)
+    public org.springframework.http.ResponseEntity<ProblemDetail> handleTooManyRequests(
+            ConcurrencyLimiter.TooManyRequestsException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
+        pd.setTitle("Trop de requetes simultanees");
+        return org.springframework.http.ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(org.springframework.http.HttpHeaders.RETRY_AFTER,
+                        String.valueOf(ConcurrencyLimiter.RETRY_AFTER_SECONDS))
+                .body(pd);
+    }
+
     @ExceptionHandler({
             RoutingEngine.RoutingException.class,
             AddressSearchService.GeocodingUnavailableException.class,
