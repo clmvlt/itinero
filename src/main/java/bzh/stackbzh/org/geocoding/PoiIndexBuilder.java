@@ -10,11 +10,11 @@ import org.apache.lucene.store.Directory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.xml.stream.XMLStreamException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.function.LongConsumer;
+import javax.xml.stream.XMLStreamException;
 
 /**
  * Construit l'index des points d'interet. Les POI OSM portent rarement une adresse complete : sans commune, "carrefour

@@ -12,12 +12,12 @@ import com.graphhopper.reader.osm.SkipOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.xml.stream.XMLStreamException;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import javax.xml.stream.XMLStreamException;
 
 /**
  * Extrait les points d'interet d'un fichier OSM avec le lecteur deja embarque par GraphHopper. Beaucoup de

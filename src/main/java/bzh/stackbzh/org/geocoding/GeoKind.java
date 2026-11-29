@@ -1,6 +1,7 @@
 package bzh.stackbzh.org.geocoding;
 
 import bzh.stackbzh.org.common.InvalidRequestException;
+
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;

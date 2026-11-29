@@ -24,9 +24,13 @@
         <!-- Lucene 9.x : Lucene 10 n'apporterait rien d'utile ici et changerait le format d'index. -->
         <lucene.version>9.12.3</lucene.version>
         <springdoc.version>3.2.0</springdoc.version>
-        <!-- Tests exclus de la suite normale : mesures (benchmark). Les lancer :
-             mvn test -Dtest.excludedGroups= -Dgroups=benchmark -Dtest=PerformanceBenchmarkTest -->
-        <test.excludedGroups>benchmark</test.excludedGroups>
+        <jacoco.version>0.8.16</jacoco.version>
+        <spotless.version>3.12.0</spotless.version>
+        <!-- Tests exclus de la suite normale : mesures (benchmark) et pertinence du geocoding sur les vraies
+             donnees (relevance, ~12 min au premier lancement). Les lancer :
+             mvn test -Dtest.excludedGroups= -Dgroups=benchmark -Dtest=PerformanceBenchmarkTest
+             mvn test -Dtest.excludedGroups= -Dgroups=relevance -Dtest=GeocodingRelevanceTest -->
+        <test.excludedGroups>benchmark,relevance</test.excludedGroups>
     </properties>
 
     <dependencies>
@@ -141,6 +145,52 @@
                                 </requireMavenVersion>
                             </rules>
                         </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <!-- Couverture : rapport HTML dans target/site/jacoco/ apres `mvn verify` (informatif, sans seuil). -->
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <!-- Hygiene legere, pas un reformatage : imports inutiles retires, ordre des imports (autres, java/javax,
+                     statiques), espaces de fin de ligne, saut de ligne final. `mvn spotless:apply` corrige ;
+                     `mvn verify` echoue si un fichier n'est pas conforme. -->
+                <groupId>com.diffplug.spotless</groupId>
+                <artifactId>spotless-maven-plugin</artifactId>
+                <version>${spotless.version}</version>
+                <configuration>
+                    <java>
+                        <removeUnusedImports/>
+                        <importOrder>
+                            <order>,java|javax,\#</order>
+                        </importOrder>
+                        <trimTrailingWhitespace/>
+                        <endWithNewline/>
+                    </java>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
                     </execution>
                 </executions>
             </plugin>
