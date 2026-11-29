@@ -72,14 +72,14 @@ public record DispatchRequest(
                 + "`demand` n'est utile que si `vehicleCapacity` est fourni. Peut etre vide (ou absent) si "
                 + "`shipments` est fourni, mais la requete doit contenir AU MOINS un point ou une mission.",
                 nullable = true)
-        @Valid List<VisitDto> visits,
+        List<@Valid VisitDto> visits,
 
         @Schema(description = "MISSIONS APPAIREES (chargement -> enlevement), facultatives. Une mission n'est "
                 + "JAMAIS coupee entre deux tournees : ses deux arrets partent dans la meme, le chargement "
                 + "d'abord. La repartition equilibree se fait donc sur des missions entieres. Peuvent etre "
                 + "melangees librement avec `visits`. Omises = comportement historique, a l'identique.",
                 nullable = true)
-        @Valid List<ShipmentDto> shipments) {
+        List<@Valid ShipmentDto> shipments) {
 
     public GeometryFormat resolvedGeometryFormat() {
         return geometryFormat != null ? geometryFormat : GeometryFormat.POINTS;

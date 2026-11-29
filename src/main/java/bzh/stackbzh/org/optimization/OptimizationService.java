@@ -68,7 +68,7 @@ public class OptimizationService {
 
     private final MatrixService matrixService;
     private final RoutingEngine routingEngine;
-    private final SolverManager<VehicleRoutePlan, UUID> solverManager;
+    private final SolverManager<VehicleRoutePlan> solverManager;
     private final DiscordNotifier notifier;
     /** Attente max (s) par defaut devant une fenetre horaire ; <= 0 = illimitee. */
     private final int defaultMaxWaitingSeconds;
@@ -81,7 +81,7 @@ public class OptimizationService {
 
     public OptimizationService(MatrixService matrixService,
                                RoutingEngine routingEngine,
-                               SolverManager<VehicleRoutePlan, UUID> solverManager,
+                               SolverManager<VehicleRoutePlan> solverManager,
                                DiscordNotifier notifier,
                                @Value("${app.optimization.max-waiting-seconds:3600}") int defaultMaxWaitingSeconds,
                                @Value("${app.optimization.dispatch.default-solving-seconds:10}") int dispatchDefaultSolvingSeconds,
@@ -422,14 +422,14 @@ public class OptimizationService {
      */
     private VehicleRoutePlan solve(VehicleRoutePlan problem, Duration spentLimit) {
         UUID problemId = UUID.randomUUID();
-        SolverJobBuilder<VehicleRoutePlan, UUID> builder = solverManager.solveBuilder()
+        SolverJobBuilder<VehicleRoutePlan> builder = solverManager.solveBuilder()
                 .withProblemId(problemId)
                 .withProblem(problem);
         if (spentLimit != null) {
-            builder.withConfigOverride(new SolverConfigOverride<VehicleRoutePlan>()
+            builder.withConfigOverride(new SolverConfigOverride()
                     .withTerminationSpentLimit(spentLimit));
         }
-        SolverJob<VehicleRoutePlan, UUID> job = builder.run();
+        SolverJob<VehicleRoutePlan> job = builder.run();
         try {
             return job.getFinalBestSolution();
         } catch (InterruptedException e) {

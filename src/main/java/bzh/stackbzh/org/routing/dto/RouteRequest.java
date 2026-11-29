@@ -24,7 +24,7 @@ public record RouteRequest(
                 + "L'ordre est respecte tel quel ; distance/duree sont cumulees et la geometrie est "
                 + "une trace continue de bout en bout. Prioritaire sur `from`/`to` si fournie.",
                 nullable = true)
-        @Valid List<Coordinate> points,
+        List<@Valid Coordinate> points,
         @Schema(description = "Format de la geometrie renvoyee. Defaut : POINTS. "
                 + "Utiliser POLYLINE pour les longs trajets (reponse compacte). "
                 + "Note : `geometryPolyline` est de toute facon renseigne sauf si NONE.",

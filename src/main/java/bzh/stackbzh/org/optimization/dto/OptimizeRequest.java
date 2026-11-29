@@ -77,14 +77,14 @@ public record OptimizeRequest(
                 + "optionnelles. Peut etre vide (ou absent) si `shipments` est fourni, mais la requete doit "
                 + "contenir AU MOINS un point ou une mission.",
                 nullable = true)
-        @Valid List<VisitDto> visits,
+        List<@Valid VisitDto> visits,
 
         @Schema(description = "MISSIONS APPAIREES (chargement -> enlevement), facultatives. A utiliser quand une "
                 + "marchandise doit etre chargee a un endroit puis deposee a un autre : l'API garantit alors que "
                 + "les deux arrets sont sur le MEME vehicule et que le chargement passe AVANT l'enlevement. "
                 + "Peuvent etre melangees librement avec `visits`. Omises = comportement historique, a l'identique.",
                 nullable = true)
-        @Valid List<ShipmentDto> shipments) {
+        List<@Valid ShipmentDto> shipments) {
 
     public int resolvedVehicleCount() {
         return vehicleCount == null || vehicleCount < 1 ? 1 : vehicleCount;

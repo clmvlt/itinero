@@ -169,7 +169,7 @@ class DispatchSolverTest {
         // Config globale : 1 s. Surcharge par job : 3 s. C'est le mecanisme utilise par /dispatch
         // (maxSolvingSeconds) sans toucher a la configuration partagee avec /optimize.
         SolverFactory<VehicleRoutePlan> factory = SolverFactory.create(config(EnvironmentMode.PHASE_ASSERT, 1));
-        SolverManager<VehicleRoutePlan, UUID> manager = SolverManager.create(factory);
+        SolverManager<VehicleRoutePlan> manager = SolverManager.create(factory);
         try {
             List<Location> locs = buildClusters(3, 8);
 
@@ -180,7 +180,7 @@ class DispatchSolverTest {
 
             long t1 = System.currentTimeMillis();
             manager.solveBuilder().withProblemId(UUID.randomUUID()).withProblem(problem(locs, 3, true))
-                    .withConfigOverride(new SolverConfigOverride<VehicleRoutePlan>()
+                    .withConfigOverride(new SolverConfigOverride()
                             .withTerminationSpentLimit(Duration.ofSeconds(3)))
                     .run().getFinalBestSolution();
             long overriddenMs = System.currentTimeMillis() - t1;

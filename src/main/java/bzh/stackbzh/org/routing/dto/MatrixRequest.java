@@ -10,5 +10,5 @@ import java.util.List;
 public record MatrixRequest(
         @Schema(description = "Liste des points (au moins 1). L'ordre est conserve dans la matrice resultat.",
                 requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotEmpty @Valid List<Coordinate> points) {
+        @NotEmpty List<@Valid Coordinate> points) {
 }

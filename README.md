@@ -17,12 +17,11 @@ Tout fonctionne à partir de fichiers locaux : un extrait OpenStreetMap de la Fr
 
 ## Prérequis
 
-- **Java 17+** (testé sur JDK 17 et 23) — tourne avec le JDK par défaut, pas de `JAVA_HOME` à régler.
-- **Maven 3.8+**
+- **Java 21+** (Spring Boot 4 et Timefold 2 l'exigent).
+- **Maven 3.9+**, ou le wrapper fourni (`./mvnw`, `mvnw.cmd`).
 - **~16 Go de RAM** (graphe routier France entière) et **~15 Go de disque** (données + caches).
 
-> La stack est volontairement calée sur Java 17 (Lucene 9.x). Ne pas monter Lucene en
-> 10.x sans passer toute la chaîne en Java 21+ (voir `CLAUDE.md`).
+> Stack : Spring Boot 4.1, Timefold 2.8, GraphHopper 11, Lucene 9.12, springdoc 3.2.
 
 ---
 

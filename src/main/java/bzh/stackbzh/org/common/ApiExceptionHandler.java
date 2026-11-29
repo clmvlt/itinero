@@ -3,8 +3,6 @@ package bzh.stackbzh.org.common;
 import bzh.stackbzh.org.geocoding.AddressSearchService;
 import bzh.stackbzh.org.notification.DiscordNotifier;
 import bzh.stackbzh.org.routing.RoutingEngine;
-import com.fasterxml.jackson.core.JsonParseException;
-import com.fasterxml.jackson.databind.JsonMappingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.NestedExceptionUtils;
@@ -17,6 +15,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import tools.jackson.core.exc.StreamReadException;
+import tools.jackson.databind.DatabindException;
 
 import java.util.stream.Collectors;
 
@@ -70,13 +70,13 @@ public class ApiExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ProblemDetail handleUnreadableBody(HttpMessageNotReadableException ex) {
         Throwable cause = NestedExceptionUtils.getMostSpecificCause(ex);
-        if (cause instanceof JsonMappingException mapping && !mapping.getPath().isEmpty()) {
+        if (cause instanceof DatabindException mapping && !mapping.getPath().isEmpty()) {
             String field = mapping.getPath().stream()
-                    .map(r -> r.getFieldName() != null ? r.getFieldName() : "[" + r.getIndex() + "]")
+                    .map(r -> r.getPropertyName() != null ? r.getPropertyName() : "[" + r.getIndex() + "]")
                     .collect(Collectors.joining("."));
             return badRequest("Valeur invalide pour le champ '" + field + "'.");
         }
-        return badRequest(cause instanceof JsonParseException parse
+        return badRequest(cause instanceof StreamReadException parse
                 ? "JSON invalide : " + parse.getOriginalMessage() : "Corps de requete illisible ou absent.");
     }
 

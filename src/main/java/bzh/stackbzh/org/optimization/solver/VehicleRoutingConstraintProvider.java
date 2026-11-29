@@ -1,6 +1,6 @@
 package bzh.stackbzh.org.optimization.solver;
 
-import ai.timefold.solver.core.api.score.buildin.hardsoftlong.HardSoftLongScore;
+import ai.timefold.solver.core.api.score.HardSoftScore;
 import ai.timefold.solver.core.api.score.stream.Constraint;
 import ai.timefold.solver.core.api.score.stream.ConstraintFactory;
 import ai.timefold.solver.core.api.score.stream.ConstraintProvider;
@@ -68,7 +68,7 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
     Constraint vehicleCapacity(ConstraintFactory factory) {
         return factory.forEach(Vehicle.class)
                 .filter(vehicle -> vehicle.getTotalDemand() > vehicle.getCapacity())
-                .penalizeLong(HardSoftLongScore.ONE_HARD,
+                .penalize(HardSoftScore.ONE_HARD,
                         vehicle -> (long) (vehicle.getTotalDemand() - vehicle.getCapacity()))
                 .asConstraint("Capacite vehicule depassee");
     }
@@ -76,14 +76,14 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
     Constraint arrivalAfterTimeWindowEnd(ConstraintFactory factory) {
         return factory.forEach(Visit.class)
                 .filter(visit -> visit.getVehicle() != null && visit.isLate())
-                .penalizeLong(HardSoftLongScore.ONE_HARD, Visit::getLatenessSeconds)
+                .penalize(HardSoftScore.ONE_HARD, Visit::getLatenessSeconds)
                 .asConstraint("Arrivee apres la fin de la fenetre horaire");
     }
 
     Constraint waitingExceedsMax(ConstraintFactory factory) {
         return factory.forEach(Visit.class)
                 .filter(visit -> visit.getVehicle() != null && visit.isWaitingTooLong())
-                .penalizeLong(HardSoftLongScore.ONE_HARD, Visit::getExcessiveWaitingSeconds)
+                .penalize(HardSoftScore.ONE_HARD, Visit::getExcessiveWaitingSeconds)
                 .asConstraint("Attente trop longue avant l'ouverture de la fenetre horaire");
     }
 
@@ -103,7 +103,7 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
                 .join(factory.forEach(Visit.class).filter(Visit::isDelivery),
                         Joiners.equal(Visit::getShipmentId))
                 .filter((pickup, delivery) -> pickup.getVehicle() != delivery.getVehicle())
-                .penalizeLong(HardSoftLongScore.ONE_HARD, (pickup, delivery) -> SPLIT_PENALTY_SECONDS)
+                .penalize(HardSoftScore.ONE_HARD, (pickup, delivery) -> SPLIT_PENALTY_SECONDS)
                 .asConstraint("Chargement et enlevement sur des vehicules differents");
     }
 
@@ -120,7 +120,7 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
                 .filter((pickup, delivery) -> pickup.getVehicle() == delivery.getVehicle()
                         && pickup.getIndexInRoute() != null && delivery.getIndexInRoute() != null
                         && pickup.getIndexInRoute() > delivery.getIndexInRoute())
-                .penalizeLong(HardSoftLongScore.ONE_HARD, (pickup, delivery) -> PRECEDENCE_BASE_SECONDS
+                .penalize(HardSoftScore.ONE_HARD, (pickup, delivery) -> PRECEDENCE_BASE_SECONDS
                         + (pickup.getIndexInRoute() - delivery.getIndexInRoute())
                         * PRECEDENCE_PER_POSITION_SECONDS)
                 .asConstraint("Enlevement avant le chargement");
@@ -128,7 +128,7 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
 
     Constraint minimizeDrivingTime(ConstraintFactory factory) {
         return factory.forEach(Vehicle.class)
-                .penalizeLong(HardSoftLongScore.ONE_SOFT,
+                .penalize(HardSoftScore.ONE_SOFT,
                         Vehicle::getTotalDrivingTimeSeconds)
                 .asConstraint("Minimiser le temps de conduite");
     }
@@ -136,7 +136,7 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
     Constraint minimizeWaitingTime(ConstraintFactory factory) {
         return factory.forEach(Visit.class)
                 .filter(visit -> visit.getVehicle() != null && visit.getWaitingSeconds() > 0)
-                .penalizeLong(HardSoftLongScore.ONE_SOFT, Visit::getWaitingSeconds)
+                .penalize(HardSoftScore.ONE_SOFT, Visit::getWaitingSeconds)
                 .asConstraint("Minimiser le temps d'attente aux fenetres horaires");
     }
 
@@ -148,7 +148,7 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
     Constraint balanceTourDurations(ConstraintFactory factory) {
         return factory.forEach(Vehicle.class)
                 .filter(Vehicle::isBalanceDuration)
-                .penalizeLong(HardSoftLongScore.ONE_SOFT, vehicle -> {
+                .penalize(HardSoftScore.ONE_SOFT, vehicle -> {
                     long duration = vehicle.getTourDurationSeconds();
                     return duration * duration;
                 })
