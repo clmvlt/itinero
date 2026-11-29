@@ -88,7 +88,7 @@ public class StatusController {
         List<StatusRegistry.ComponentInfo> comps = registry.components();
 
         List<ComponentDto> components = comps.stream()
-                .map(c -> new ComponentDto(c.name(), c.state().name(), c.detail(), c.state() == ComponentState.READY))
+                .map(c -> new ComponentDto(c.name(), c.state(), c.detail(), c.state() == ComponentState.READY))
                 .toList();
 
         List<DownloadDto> downloads = registry.downloads().stream()
@@ -212,8 +212,7 @@ public class StatusController {
     @Schema(description = "Etat d'un sous-systeme.")
     public record ComponentDto(
             @Schema(description = "Nom du sous-systeme.", example = "Routing") String name,
-            @Schema(description = "Etat.", example = "READY",
-                    allowableValues = {"WAITING", "DOWNLOADING", "INITIALIZING", "READY", "DISABLED", "ERROR"}) String state,
+            @Schema(description = "Etat (voir l'enum `ComponentState`).", example = "READY") ComponentState state,
             @Schema(description = "Detail lisible de l'etat courant.", example = "Graphe routier pret (profil car).") String detail,
             @Schema(description = "true si le sous-systeme repond aux requetes.", example = "true") boolean ready) {
     }
@@ -272,10 +271,7 @@ public class StatusController {
     public record LastDataUpdateDto(
             @Schema(description = "Qui a declenche la mise a jour.", example = "Demarrage de l'API",
                     allowableValues = {"Demarrage de l'API", "Planificateur hebdomadaire"}) String trigger,
-            @Schema(description = "Etat : RUNNING (en cours), SUCCESS (au moins un jeu de donnees mis a jour ou installe, "
-                    + "aucun echec), UP_TO_DATE (rien a faire : versions locales deja a jour), PARTIAL (un jeu de donnees "
-                    + "en echec, l'autre OK), FAILED (tout en echec ou erreur inattendue).", example = "SUCCESS",
-                    allowableValues = {"RUNNING", "SUCCESS", "UP_TO_DATE", "PARTIAL", "FAILED"}) String state,
+            @Schema(description = "Etat (voir l'enum `DataUpdateState`).", example = "SUCCESS") DataUpdateState state,
             @Schema(description = "Debut de l'execution (epoch millis).", example = "1757491260000") long startedAtMillis,
             @Schema(description = "Fin de l'execution (epoch millis) ; null tant que state=RUNNING.",
                     example = "1757493780000", nullable = true) Long finishedAtMillis,

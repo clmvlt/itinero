@@ -19,7 +19,7 @@ public class Vehicle {
     /**
      * true = la duree de cette tournee est penalisee au CARRE (contrainte souple {@code balanceTourDurations}) :
      * le solveur repartit alors les visites entre les vehicules en equilibrant les durees (mode
-     * {@code /optimization/dispatch}). false = seul le temps total compte (mode {@code /optimize}, ou le
+     * {@code /v1/optimization/dispatch}). false = seul le temps total compte (mode {@code /optimize}, ou le
      * solveur tend a tout mettre sur un seul vehicule).
      */
     private boolean balanceDuration;

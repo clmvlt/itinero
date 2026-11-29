@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/optimization")
+@RequestMapping("/v1/optimization")
 @Tag(name = "Optimisation", description = """
         Optimisation de tournees via Timefold, avec fenetres horaires (VRPTW). Deux operations :
         - **`/optimize`** : ordre de passage optimal d'une liste de points (TSP/VRP) en minimisant le temps \
@@ -69,7 +69,7 @@ public class OptimizationController {
                     Cas d'usage typiques :
                     - **1 vehicule, capacite illimitee** : simple optimisation d'ordre (TSP). Omettre \
                     `vehicleCapacity` (= illimite, aucune contrainte de charge) et `demand` (= 0). \
-                    L'ordre optimal de passage est `routes[0].stops[].visitId` dans l'ordre du tableau.
+                    L'ordre optimal de passage est `routes[0].stops[].id` dans l'ordre du tableau.
                     - **N vehicules + `vehicleCapacity` + `demand`** : repartition capacitaire (CVRP).
                     - **Fenetres horaires (VRPTW)** : ex. une pharmacie a livrer entre 21h et 23h -> \
                     `departureTime: "2026-06-15T20:00:00"` sur la requete et, sur la visite, \
@@ -109,7 +109,7 @@ public class OptimizationController {
 
                     Note : avec capacite illimitee et plusieurs vehicules, le solveur tend a n'en utiliser qu'un \
                     (chaque vehicule ajoute un aller-retour au depot), sauf si les fenetres horaires l'imposent. \
-                    Pour repartir N points en K tournees equilibrees en duree, utiliser **`/optimization/dispatch`**.
+                    Pour repartir N points en K tournees equilibrees en duree, utiliser **`/v1/optimization/dispatch`**.
 
                     La reponse est enrichie pour l'affichage : pour chaque segment (point precedent -> point), \
                     distance (m), duree (s) et **geometrie** ; pour chaque arret, distance/temps cumules, \
@@ -118,7 +118,13 @@ public class OptimizationController {
                     conduite/service/attente. Chaque `routes[]` expose aussi **`geometry`/`geometryPolyline`** : \
                     la trace COMPLETE de la tournee (depot -> arrets -> depot), a utiliser pour afficher le trace \
                     global d'un seul trait (les polylignes par segment ne se concatenent pas). Mettre \
-                    `geometryFormat=NONE` (ou `includeGeometry=false`) pour alleger la reponse.
+                    `geometryFormat=NONE` pour alleger la reponse. Chaque segment (`legFromPrevious`, `returnLeg`) \
+                    porte aussi `geometryPolyline` (rempli sauf en NONE, comme `/v1/routing/route`).
+
+                    **Indicateurs de qualite** : `feasible` resume tout ; `timeWindowViolations` (arrets \
+                    `LATE`/`WAITING_TOO_LONG`), `pairingViolations` (missions cassees) et `capacityViolations` \
+                    (tournees dont la demande depasse `vehicleCapacity`) disent quoi. `solvingBudgetSeconds` = \
+                    budget alloue au solveur (null = terminaison globale), `solvingDurationMillis` = temps mesure.
 
                     Points non rattachables au reseau routier (tolerance) : avant l'optimisation, chaque point \
                     est teste contre le reseau routier. Une visite dont les coordonnees ne peuvent PAS etre \
@@ -152,7 +158,7 @@ public class OptimizationController {
                     initial ignore la precedence, le solveur doit d'abord la reparer). Le budget passe donc de la \
                     terminaison globale (1 s) a `maxSolvingSeconds`, sinon au defaut serveur \
                     `app.optimization.shipments.default-solving-seconds` (5 s), plafonne a 60 s. La requete HTTP \
-                    dure alors au moins ce temps ; la valeur appliquee est renvoyee dans `solvingTimeSeconds`.
+                    dure alors au moins ce temps ; la valeur appliquee est renvoyee dans `solvingBudgetSeconds`.
                     - `demand` garde sa semantique : une SOMME comparee a `vehicleCapacity` sur la tournee \
                     entiere, et non un suivi de la charge a bord. Le porter sur le `pickup` et laisser le \
                     `delivery` a 0, sinon la charge est comptee deux fois.
@@ -162,7 +168,7 @@ public class OptimizationController {
             @ApiResponse(responseCode = "200", description = "Tournee(s) optimisee(s). Verifier `feasible` (false = "
                     + "au moins une fenetre horaire (retard ou attente > `maxWaitingSeconds`), une capacite non "
                     + "tenable ou une mission appairee cassee ; details dans `stops[].timeWindowStatus`, "
-                    + "`lateSeconds`, `excessiveWaitingSeconds` et `pairingViolations`) "
+                    + "`lateSeconds`, `excessiveWaitingSeconds`, `pairingViolations` et `capacityViolations`) "
                     + "et `skippedVisits` (points ecartes car non rattachables au reseau routier, trop eloignes, "
                     + "ou parce que l'autre extremite de leur mission l'etait)."),
             @ApiResponse(responseCode = "400", description = "Depot manquant/non rattachable au reseau routier, "
@@ -221,7 +227,8 @@ public class OptimizationController {
                     C'est voulu : plus le budget est long, meilleure est la repartition (100 points / 5 tournees : \
                     ~10 s correct, 20-30 s tres bon). Prevoir un timeout client d'au moins 90 s. Une valeur \
                     superieure au plafond serveur est ramenee silencieusement au plafond ; le budget reellement \
-                    applique est renvoye dans `solvingTimeSeconds`. Chaque resolution occupe un thread du solveur \
+                    applique est renvoye dans `solvingBudgetSeconds` (temps mesure : `solvingDurationMillis`). \
+                    Chaque resolution occupe un thread du solveur \
                     pendant toute sa duree : les appels simultanes au-dela du parallelisme configure sont mis en \
                     file d'attente.
 
@@ -241,7 +248,7 @@ public class OptimizationController {
 
                     **Capacite (facultative)** : si `vehicleCapacity` est fourni, la somme des `demand` d'une tournee \
                     ne peut pas le depasser (contrainte dure, `feasible=false` si intenable). Sans `vehicleCapacity`, \
-                    `demand` est ignore.
+                    `demand` est ignore. `capacityViolations` compte les tournees en depassement (0 attendu).
 
                     **Points non rattachables** : meme tolerance que `/optimize`. Une visite en mer / hors zone / \
                     a plus de `app.routing.max-snap-distance-meters` de toute route est ECARTEE et listee dans \
@@ -270,10 +277,11 @@ public class OptimizationController {
                     "lon": -1.70}, ... 100 points ... ] }`.""")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Repartition calculee : `routes` (une tournee ordonnee "
-                    + "par vehicule, `vehicleCount` entrees), `balance` (equilibre des durees), `solvingTimeSeconds` "
-                    + "(budget applique). Verifier `feasible` (false = fenetre horaire, attente max, capacite "
-                    + "intenable ou mission appairee cassee ; details dans `stops[].timeWindowStatus` et "
-                    + "`pairingViolations`) et `skippedVisits` (points ecartes)."),
+                    + "par vehicule, `vehicleCount` entrees), `balance` (equilibre des durees), "
+                    + "`solvingBudgetSeconds` (budget applique) et `solvingDurationMillis` (temps mesure). Verifier "
+                    + "`feasible` (false = fenetre horaire, attente max, capacite intenable ou mission appairee "
+                    + "cassee ; details dans `stops[].timeWindowStatus`, `pairingViolations` et "
+                    + "`capacityViolations`) et `skippedVisits` (points ecartes)."),
             @ApiResponse(responseCode = "400", description = "Depot manquant ou non rattachable au reseau routier, "
                     + "`vehicleCount` absent ou < 1, requete sans aucun point (`visits` et `shipments` vides), "
                     + "mission sans `pickup` ni `delivery`, identifiant de point duplique, coordonnees hors bornes, plus de 1000 vehicules ou de points, "

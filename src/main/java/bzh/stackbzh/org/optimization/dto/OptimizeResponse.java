@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.optimization.dto;
 
+import bzh.stackbzh.org.optimization.domain.StopType;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDateTime;
@@ -31,16 +32,25 @@ public record OptimizeResponse(
                 + "missions sont correctement enchainees (et toujours 0 si la requete n'en contenait aucune).",
                 example = "0")
         int pairingViolations,
+        @Schema(description = "Nombre de tournees dont la somme des demandes (`routes[].totalDemand`) depasse "
+                + "`vehicleCapacity`. 0 = capacite respectee partout (toujours 0 si `vehicleCapacity` est omis, "
+                + "capacite illimitee). > 0 = aucune repartition respectant la capacite n'a ete trouvee : "
+                + "`feasible=false`.", example = "0")
+        int capacityViolations,
         @Schema(description = "Attente maximale toleree devant une fenetre horaire effectivement appliquee, en "
                 + "secondes (valeur de la requete ou defaut serveur). null = pas de limite (desactive par `0`).",
                 example = "3600", nullable = true)
         Integer maxWaitingSeconds,
-        @Schema(description = "Temps de resolution reellement alloue au solveur, en secondes. null = terminaison "
-                + "globale du serveur (`timefold.solver.termination.spent-limit`, 1 s), cas d'une tournee sans "
-                + "mission appairee et sans `maxSolvingSeconds`. Renseigne des que la requete contient des "
-                + "`shipments` ou un `maxSolvingSeconds` (valeur demandee, plafonnee par la config serveur).",
-                example = "5", nullable = true)
-        Integer solvingTimeSeconds,
+        @Schema(description = "Budget de resolution alloue au solveur, en secondes. null = terminaison globale du "
+                + "serveur (`timefold.solver.termination.spent-limit`, 1 s), cas d'une tournee sans mission "
+                + "appairee et sans `maxSolvingSeconds`. Renseigne des que la requete contient des `shipments` ou "
+                + "un `maxSolvingSeconds` (valeur demandee, plafonnee par la config serveur). (v0 : "
+                + "`solvingTimeSeconds`.)", example = "5", nullable = true)
+        Integer solvingBudgetSeconds,
+        @Schema(description = "Temps de resolution reellement mesure (solveur seul, hors calcul de la matrice et "
+                + "construction de la reponse), en millisecondes. Proche de `solvingBudgetSeconds` x 1000 : le "
+                + "solveur utilise tout son budget.", example = "1012")
+        long solvingDurationMillis,
         @Schema(description = "Temps de conduite total cumule sur tous les vehicules, en secondes.", example = "12450")
         long totalDrivingTimeSeconds,
         @Schema(description = "Distance totale parcourue par tous les vehicules, en metres.", example = "184300.0")
@@ -59,21 +69,18 @@ public record OptimizeResponse(
 
     @Schema(description = "Visite ecartee de l'optimisation, avec le motif. N'apparait dans aucune tournee.")
     public record SkippedVisitDto(
-            @Schema(description = "Identifiant de la visite (celui fourni, ou auto-genere `v<index>`).", example = "A")
-            String visitId,
+            @Schema(description = "Identifiant de la visite : celui fourni en requete (`visits[].id`, "
+                    + "`shipments[].pickup.id`...), ou l'identifiant genere (`v<index>`, `s<index>-pickup`...). "
+                    + "(v0 : `visitId`.)", example = "A")
+            String id,
             @Schema(description = "Libelle de la visite (tel que fourni).", example = "Client A", nullable = true)
             String name,
             @Schema(description = "Latitude fournie.", example = "47.2184")
             double lat,
             @Schema(description = "Longitude fournie.", example = "-1.5536")
             double lon,
-            @Schema(description = "Motif d'exclusion : `UNROUTABLE` (aucune route trouvable a proximite : point en "
-                    + "mer, hors zone couverte, ou reseau deconnecte), `TOO_FAR` (route la plus proche au-dela "
-                    + "du seuil `app.routing.max-snap-distance-meters`) ou `PAIRED_POINT_SKIPPED` (ce point est "
-                    + "rattachable, mais l'AUTRE extremite de sa mission ne l'est pas : une mission ne peut pas "
-                    + "etre executee a moitie, les deux arrets sont donc ecartes ensemble).",
-                    example = "TOO_FAR", allowableValues = {"UNROUTABLE", "TOO_FAR", "PAIRED_POINT_SKIPPED"})
-            String reason,
+            @Schema(description = "Motif d'exclusion (voir l'enum `SkipReason`).", example = "TOO_FAR")
+            SkipReason reason,
             @Schema(description = "Distance (m) jusqu'a la route la plus proche. Renseignee pour `TOO_FAR` ; "
                     + "null pour `UNROUTABLE` (aucune route trouvee) et `PAIRED_POINT_SKIPPED`.",
                     example = "1830.0", nullable = true)
@@ -82,9 +89,8 @@ public record OptimizeResponse(
                     + "simple (issu de `visits`).", example = "M1", nullable = true)
             String shipmentId,
             @Schema(description = "Role du point dans sa mission : `PICKUP` (chargement) ou `DELIVERY` "
-                    + "(enlevement). null pour un arret simple.",
-                    example = "PICKUP", nullable = true, allowableValues = {"PICKUP", "DELIVERY"})
-            String stopType) {
+                    + "(enlevement). Absent (null) pour un arret simple.", example = "PICKUP")
+            StopType stopType) {
     }
 
     @Schema(description = "Tournee d'un vehicule : visites dans l'ordre, depot -> points -> depot.")
@@ -104,7 +110,7 @@ public record OptimizeResponse(
             long waitingTimeSeconds,
             @Schema(description = "Duree TOTALE de la tournee, en secondes, du depart du depot au retour : "
                     + "`drivingTimeSeconds` + `serviceTimeSeconds` + `waitingTimeSeconds` (= `returnTime` - "
-                    + "`departureTime`). C'est la duree comparee entre vehicules par `/optimization/dispatch`. "
+                    + "`departureTime`). C'est la duree comparee entre vehicules par `/v1/optimization/dispatch`. "
                     + "0 pour un vehicule sans arret.", example = "14550")
             long durationSeconds,
             @Schema(description = "Distance totale de la tournee, en metres.", example = "184300.0")
@@ -134,8 +140,9 @@ public record OptimizeResponse(
     @Schema(description = "Un arret de la tournee, avec le segment depuis le point precedent, les cumuls, "
             + "les heures (arrivee, debut de service, depart) et le respect de la fenetre horaire.")
     public record StopDto(
-            @Schema(description = "Identifiant du point visite.", example = "A")
-            String visitId,
+            @Schema(description = "Identifiant du point visite : celui fourni en requete, ou l'identifiant genere "
+                    + "(`v<index>`, `s<index>-pickup`...). (v0 : `visitId`.)", example = "A")
+            String id,
             @Schema(description = "Libelle du point.", example = "Pharmacie du Centre")
             String name,
             @Schema(description = "Latitude.", example = "47.2184")
@@ -178,12 +185,10 @@ public record OptimizeResponse(
                     + "si positif). 0 = fenetre respectee (ou pas de fenetre). > 0 = VIOLATION : le solveur n'a pas "
                     + "trouve d'ordre permettant d'arriver a temps (voir `feasible`).", example = "0")
             long lateSeconds,
-            @Schema(description = "Respect de la fenetre horaire de cet arret : `OK` (fenetre tenue, ou pas de "
-                    + "fenetre), `LATE` (arrivee apres `timeWindowEnd`, voir `lateSeconds`), `WAITING_TOO_LONG` "
-                    + "(arrivee trop en avance : attente > `maxWaitingSeconds`, voir `excessiveWaitingSeconds`). "
+            @Schema(description = "Respect de la fenetre horaire de cet arret (voir l'enum `TimeWindowStatus`). "
                     + "Tout statut autre que `OK` compte dans `timeWindowViolations` et rend `feasible=false`.",
-                    example = "OK", allowableValues = {"OK", "LATE", "WAITING_TOO_LONG"})
-            String timeWindowStatus,
+                    example = "OK")
+            TimeWindowStatus timeWindowStatus,
             @Schema(description = "Demande consommee a ce point.", example = "1")
             int demand,
             @Schema(description = "Identifiant de la mission (`shipments[].id`) dont cet arret est une extremite. "
@@ -194,8 +199,8 @@ public record OptimizeResponse(
             @Schema(description = "Role de l'arret dans sa mission : `PICKUP` (chargement de la marchandise) ou "
                     + "`DELIVERY` (enlevement / depose). null pour un arret simple. Dans une tournee valide, le "
                     + "`PICKUP` d'une mission apparait TOUJOURS avant son `DELIVERY`, dans la meme tournee.",
-                    example = "PICKUP", nullable = true, allowableValues = {"PICKUP", "DELIVERY"})
-            String stopType) {
+                    example = "PICKUP")
+            StopType stopType) {
     }
 
     @Schema(description = "Un segment routier : distance, duree et geometrie (selon geometryFormat).")
@@ -207,7 +212,8 @@ public record OptimizeResponse(
             @Schema(description = "Trace en points [lat,lon]. Non nul uniquement si geometryFormat = POINTS.",
                     example = "[[48.1173,-1.6778],[48.0,-1.7],[47.2184,-1.5536]]", nullable = true)
             double[][] geometry,
-            @Schema(description = "Trace en polyligne encodee (precision 5). Non nul uniquement si geometryFormat = POLYLINE.",
+            @Schema(description = "Trace du segment en polyligne encodee (Google/OSRM, precision 5, ordre lat/lon). "
+                    + "Renseignee pour POINTS et POLYLINE (meme regle que `/v1/routing/route`), null si NONE.",
                     example = "ydlrHnwfA~A_@dGsT", nullable = true)
             String geometryPolyline) {
     }

@@ -1,4 +1,4 @@
-# Prompt — système complet de la route `POST /optimization/dispatch`
+# Prompt — système complet de la route `POST /v1/optimization/dispatch`
 
 > À copier tel quel et à donner à une IA (ou à lire par un développeur) qui doit **intégrer, tester,
 > maintenir ou faire évoluer** la route de répartition automatique de tournées de l'API spring-org.
@@ -16,7 +16,7 @@ de réponse ci-dessous. N'invente aucun champ.
 
 ## 1. Ce que fait la route
 
-`POST /optimization/dispatch` reçoit **un dépôt**, **un nombre de tournées** `vehicleCount` (ex : 5) et **une
+`POST /v1/optimization/dispatch` reçoit **un dépôt**, **un nombre de tournées** `vehicleCount` (ex : 5) et **une
 liste de points** `visits` (typiquement 20 à 300, ex : 100). Elle **répartit elle-même** les points entre les
 tournées, **ordonne** chaque tournée, et renvoie les K tournées avec heures, cumuls, géométrie et des
 indicateurs d'équilibre. La répartition est **optimisée en temps pour tout le monde** : les durées de tournée
@@ -25,7 +25,7 @@ cohérente, et le temps global reste minimal. **Aucune capacité ni aucun `deman
 
 ## 2. Pourquoi une route dédiée (et pas `/optimize` avec `vehicleCount: 5`)
 
-`POST /optimization/optimize` minimise le **temps total** (conduite + attente). Avec un dépôt commun et sans
+`POST /v1/optimization/optimize` minimise le **temps total** (conduite + attente). Avec un dépôt commun et sans
 capacité, fusionner deux tournées coûte toujours moins qu'un aller-retour dépôt supplémentaire (inégalité
 triangulaire, exacte pour des plus courts chemins). Le solveur met donc **tout sur un seul véhicule** et laisse
 les autres vides (mesuré : 100 points / 5 véhicules → 100 / 0 / 0 / 0 / 0). Forcer un découpage par
@@ -45,7 +45,7 @@ le temps global **et** l'écart entre véhicules, sans poids à régler ni contr
 2. **Budget de résolution** : `maxSolvingSeconds` de la requête, sinon défaut serveur
    `app.optimization.dispatch.default-solving-seconds` (10 s) ; plafonné **silencieusement** à
    `app.optimization.dispatch.max-solving-seconds` (60 s). La valeur appliquée est renvoyée dans
-   `solvingTimeSeconds`.
+   `solvingBudgetSeconds`.
 3. **Rattachement au réseau routier** : le dépôt est testé (non rattachable → **400**, notification Discord) ;
    chaque visite est testée. Une visite en mer, hors zone OSM, sur un réseau déconnecté (`UNROUTABLE`) ou à plus
    de `app.routing.max-snap-distance-meters` (1000 m) de toute route (`TOO_FAR`) est **écartée** : elle n'entre
@@ -90,7 +90,6 @@ le temps global **et** l'écart entre véhicules, sans poids à régler ni contr
 (integer, défaut 0, décale les heures suivantes), `timeWindowStart` / `timeWindowEnd` (LocalDateTime,
 optionnels et indépendants ; `start > end` → 400).
 
-Il n'y a **pas** de champ `includeGeometry` sur cette route.
 
 ## 5. Contrat de réponse 200 (`DispatchResponse`, JSON)
 
@@ -100,7 +99,7 @@ Il n'y a **pas** de champ `includeGeometry` sur cette route.
 | `feasible` | boolean | `true` = aucune fenêtre en retard, aucune attente > `maxWaitingSeconds`, aucune capacité dépassée. `false` = tournées quand même renvoyées (meilleure solution trouvée). |
 | `timeWindowViolations` | integer | Nombre d'arrêts avec `timeWindowStatus ≠ OK`. |
 | `maxWaitingSeconds` | integer \| null | Limite d'attente appliquée ; `null` = aucune. |
-| `solvingTimeSeconds` | integer | Budget de résolution réellement appliqué. |
+| `solvingBudgetSeconds` | integer | Budget de résolution réellement appliqué. |
 | `vehicleCount` | integer | Nombre de tournées demandé = `routes.length`. |
 | `usedVehicleCount` | integer | Tournées avec ≥ 1 arrêt. Inférieur à `vehicleCount` seulement s'il y a moins de points valides que de véhicules. |
 | `totalDrivingTimeSeconds` | integer | Conduite cumulée, toutes tournées. |
@@ -108,7 +107,7 @@ Il n'y a **pas** de champ `includeGeometry` sur cette route.
 | `totalDurationSeconds` | integer | Somme des `routes[].durationSeconds`. |
 | `balance` | objet | Sur les tournées utilisées, en secondes : `longestRouteSeconds`, `shortestRouteSeconds`, `averageRouteSeconds` (arrondie), `spreadSeconds` (= longest − shortest ; petit = charge équitable). Zéros si aucune tournée utilisée. |
 | `routes` | `RouteDto[]` | **Exactement `vehicleCount` entrées**, `vehicle-0` … `vehicle-<K-1>`, chacune déjà ordonnée. |
-| `skippedVisits` | `SkippedVisitDto[]` | Visites écartées : `visitId`, `name`, `lat`, `lon`, `reason` (`UNROUTABLE` \| `TOO_FAR`), `snapDistanceMeters` (renseigné pour `TOO_FAR`). |
+| `skippedVisits` | `SkippedVisitDto[]` | Visites écartées : `id`, `name`, `lat`, `lon`, `reason` (`UNROUTABLE` \| `TOO_FAR`), `snapDistanceMeters` (renseigné pour `TOO_FAR`). |
 
 `RouteDto` (identique à `/optimize`) : `vehicleId`, `departureTime`, `returnTime`, `drivingTimeSeconds`,
 `serviceTimeSeconds`, `waitingTimeSeconds`, **`durationSeconds`** (= conduite + service + attente = `returnTime`
@@ -116,7 +115,7 @@ Il n'y a **pas** de champ `includeGeometry` sur cette route.
 `geometry` (`[[lat,lon],…]`, non nul seulement en `POINTS`), `geometryPolyline` (trace **complète** de la
 tournée, polyligne Google/OSRM précision 5, non nulle en `POINTS` et `POLYLINE`, nulle en `NONE`).
 
-`StopDto` : `visitId`, `name`, `lat`, `lon`, `legFromPrevious` (`distanceMeters`, `durationSeconds`,
+`StopDto` : `id`, `name`, `lat`, `lon`, `legFromPrevious` (`distanceMeters`, `durationSeconds`,
 `geometry` si `POINTS`, `geometryPolyline` si `POLYLINE`), `cumulativeDistanceMeters`,
 `cumulativeDrivingSeconds`, `arrivalTime`, `serviceStartTime`, `departureTime`, `timeWindowStart`,
 `timeWindowEnd`, `waitingSeconds`, `excessiveWaitingSeconds`, `lateSeconds`, `timeWindowStatus`
@@ -136,7 +135,7 @@ tournée, polyligne Google/OSRM précision 5, non nulle en `POINTS` et `POLYLINE
   `durationSeconds = 0`, et n'entrent pas dans `balance`.
 - **Capacité** : sans `vehicleCapacity`, `demand` est ignoré. Avec, la contrainte est dure : si intenable,
   `feasible = false` et le `hard` du score est négatif.
-- **Dépendance au routing** : si `GET /routing/status` renvoie `ready: false`, la route renvoie 503.
+- **Dépendance au routing** : si `GET /v1/routing/status` renvoie `ready: false`, la route renvoie 503.
 - **Concurrence** : chaque résolution occupe un thread du solveur pendant tout le budget ; les appels
   simultanés au-delà du parallélisme configuré sont mis en file d'attente (réponse plus tardive, pas d'erreur).
 
@@ -151,7 +150,7 @@ tournée, polyligne Google/OSRM précision 5, non nulle en `POINTS` et `POLYLINE
 
 ## 8. Performance et réglages serveur
 
-- Durée d'une requête ≈ matrice (quelques secondes pour 100 points) + `solvingTimeSeconds` + re-routage des
+- Durée d'une requête ≈ matrice (quelques secondes pour 100 points) + `solvingBudgetSeconds` + re-routage des
   segments (rapide). **Prévoir un timeout HTTP client ≥ 90 s** et un état « calcul en cours » côté UI.
 - Qualité selon le budget (100 points / 5 tournées, matrice synthétique) : 1 s déjà correct ; environ +2 % de
   temps total gagné à 5 s ; environ +4,5 % à 20 s. Recommandation : 10 s par défaut, 20 à 30 s pour un
@@ -190,7 +189,7 @@ Réponse (abrégée) :
   "feasible": true,
   "timeWindowViolations": 0,
   "maxWaitingSeconds": 3600,
-  "solvingTimeSeconds": 20,
+  "solvingBudgetSeconds": 20,
   "vehicleCount": 5,
   "usedVehicleCount": 5,
   "totalDrivingTimeSeconds": 21330,
@@ -201,7 +200,7 @@ Réponse (abrégée) :
     { "vehicleId": "vehicle-0", "departureTime": "2026-06-15T08:00:00", "returnTime": "2026-06-15T10:19:00",
       "drivingTimeSeconds": 5340, "serviceTimeSeconds": 3000, "waitingTimeSeconds": 0, "durationSeconds": 8340,
       "distanceMeters": 98200.0, "totalDemand": 0,
-      "stops": [ { "visitId": "B", "arrivalTime": "2026-06-15T09:02:00", "timeWindowStatus": "OK", "..." : "..." } ],
+      "stops": [ { "id": "B", "arrivalTime": "2026-06-15T09:02:00", "timeWindowStatus": "OK", "..." : "..." } ],
       "returnLeg": { "distanceMeters": 12100.0, "durationSeconds": 900, "geometry": null, "geometryPolyline": "…" },
       "geometry": null, "geometryPolyline": "ydlrHnwfA~A_@dGsT…" }
   ],
@@ -223,7 +222,7 @@ chargé et le moins chargé.
 - Renseigne `departureTime` dès qu'une visite a une fenêtre horaire.
 - Demande `geometryFormat: "POLYLINE"` (ou `NONE` pour un simple tableau) : 100 points = 100 segments.
 - Ne compare jamais `score` entre deux requêtes différentes ; compare `totalDurationSeconds` et `balance`.
-- Avant d'appeler, `GET /routing/status` doit renvoyer `ready: true`.
+- Avant d'appeler, `GET /v1/routing/status` doit renvoyer `ready: true`.
 
 ## 11. Limites connues
 

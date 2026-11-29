@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.data;
 
+import bzh.stackbzh.org.status.DataUpdateState;
 import bzh.stackbzh.org.data.DataUpdateReport.DatasetResult;
 import bzh.stackbzh.org.data.DataUpdateReport.Outcome;
 import bzh.stackbzh.org.data.DataUpdateReport.Snapshot;
@@ -49,7 +50,7 @@ class DataUpdateReportTest {
         r.add(banUpToDate());
         r.finish(Instant.parse("2026-09-13T06:40:03Z"));
 
-        assertEquals("SUCCESS", r.overallState());
+        assertEquals(DataUpdateState.SUCCESS, r.overallState());
         assertEquals(DiscordNotifier.Level.SUCCESS, r.level());
         assertEquals("Mise a jour des donnees - Planificateur hebdomadaire", r.title());
         assertEquals("OSM : mis a jour (version du 10/09/2026) - BAN : deja a jour (version du 10/09/2026)",
@@ -78,7 +79,7 @@ class DataUpdateReportTest {
         partial.add(new DatasetResult("OSM", "Reseau routier (OSM)", "", OSM_URL, null, Outcome.FAILED,
                 local, local, null, null, "Telechargement echoue : HTTP 503"));
         partial.add(banUpToDate());
-        assertEquals("PARTIAL", partial.overallState());
+        assertEquals(DataUpdateState.PARTIAL, partial.overallState());
         assertEquals(DiscordNotifier.Level.WARNING, partial.level());
         String msg = partial.toDiscordMessage();
         assertTrue(msg.contains("Erreur : Telechargement echoue : HTTP 503"), msg);
@@ -90,7 +91,7 @@ class DataUpdateReportTest {
                 local, local, null, null, "x"));
         failed.add(new DatasetResult("BAN", "Adresses (BAN)", "", BAN_URL, null, Outcome.FAILED,
                 local, local, null, null, "y"));
-        assertEquals("FAILED", failed.overallState());
+        assertEquals(DataUpdateState.FAILED, failed.overallState());
         assertEquals(DiscordNotifier.Level.ERROR, failed.level());
     }
 
@@ -98,7 +99,7 @@ class DataUpdateReportTest {
     void rienAFaireEstInformatif() {
         DataUpdateReport r = report(UpdateTrigger.STARTUP);
         r.add(banUpToDate());
-        assertEquals("UP_TO_DATE", r.overallState());
+        assertEquals(DataUpdateState.UP_TO_DATE, r.overallState());
         assertEquals(DiscordNotifier.Level.INFO, r.level());
         assertTrue(r.toDiscordMessage().contains("**Declencheur** : Demarrage de l'API"));
     }
@@ -109,7 +110,7 @@ class DataUpdateReportTest {
         Snapshot after = new Snapshot(940_391_474L, Instant.parse("2026-09-10T02:33:11Z"), metrics("Adresses", 26_123_456L));
         r.add(new DatasetResult("BAN", "Adresses (BAN)", "", BAN_URL, null, Outcome.INSTALLED,
                 Snapshot.empty(), after, Duration.ofMinutes(3), null, "Fichier absent au demarrage"));
-        assertEquals("SUCCESS", r.overallState());
+        assertEquals(DataUpdateState.SUCCESS, r.overallState());
         String msg = r.toDiscordMessage();
         assertTrue(msg.contains("telechargement initial"), msg);
         assertTrue(msg.contains("Version publiee : inconnue → 10/09/2026 04:33"), msg);

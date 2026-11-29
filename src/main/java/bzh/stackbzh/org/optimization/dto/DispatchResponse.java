@@ -29,12 +29,21 @@ public record DispatchResponse(
                 + "0 = toutes les missions sont intactes (et toujours 0 sans `shipments` dans la requete).",
                 example = "0")
         int pairingViolations,
+        @Schema(description = "Nombre de tournees dont la somme des demandes (`routes[].totalDemand`) depasse "
+                + "`vehicleCapacity`. 0 = capacite respectee partout (toujours 0 si `vehicleCapacity` est omis, "
+                + "capacite illimitee). > 0 = aucune repartition respectant la capacite n'a ete trouvee : "
+                + "`feasible=false`.", example = "0")
+        int capacityViolations,
         @Schema(description = "Attente maximale toleree devant une fenetre horaire effectivement appliquee, en "
                 + "secondes. null = pas de limite (desactive par `0`).", example = "3600", nullable = true)
         Integer maxWaitingSeconds,
-        @Schema(description = "Temps de resolution effectivement alloue au solveur, en secondes (valeur de la "
-                + "requete plafonnee par le serveur, ou defaut serveur).", example = "20")
-        int solvingTimeSeconds,
+        @Schema(description = "Budget de resolution alloue au solveur, en secondes (valeur de la requete plafonnee "
+                + "par le serveur, ou defaut serveur). (v0 : `solvingTimeSeconds`.)", example = "20")
+        int solvingBudgetSeconds,
+        @Schema(description = "Temps de resolution reellement mesure (solveur seul, hors calcul de la matrice et "
+                + "construction de la reponse), en millisecondes. Proche de `solvingBudgetSeconds` x 1000 : le "
+                + "solveur utilise tout son budget.", example = "1012")
+        long solvingDurationMillis,
         @Schema(description = "Nombre de tournees demande (`vehicleCount` de la requete) = taille de `routes`.",
                 example = "5")
         int vehicleCount,

@@ -42,7 +42,7 @@ Dupont : de X à Y »), même si elle produit deux arrêts dans la tournée.
 
 ## 4. Ce qui change dans la REQUÊTE
 
-Routes concernées : `POST /optimization/optimize` et `POST /optimization/dispatch`.
+Routes concernées : `POST /v1/optimization/optimize` et `POST /v1/optimization/dispatch`.
 
 ### Nouveau champ `shipments[]` (facultatif)
 
@@ -92,7 +92,7 @@ traite toutes les courses comme des missions : tu peux tout envoyer en `shipment
 | `shipmentId` | chaque `stops[]` | Relie les deux arrêts d'une même mission. `null` = arrêt ordinaire. |
 | `stopType` | chaque `stops[]` | `"PICKUP"` \| `"DELIVERY"` \| `null`. Pour l'icône / la couleur. |
 | `pairingViolations` | racine | Missions dont la règle n'est pas tenue. **Doit valoir 0.** |
-| `solvingTimeSeconds` | racine | Budget réellement utilisé. `null` = mode rapide historique. |
+| `solvingBudgetSeconds` | racine | Budget réellement utilisé. `null` = mode rapide historique. |
 | `shipmentId`, `stopType` | chaque `skippedVisits[]` | Identifie la mission écartée. |
 | `reason: "PAIRED_POINT_SKIPPED"` | `skippedVisits[]` | Nouvelle valeur possible (cf. §6). |
 
@@ -146,7 +146,7 @@ La requête HTTP dure **au moins** ce temps, auquel s'ajoute le calcul de la mat
 - **timeout client ≥ 90 s** dès qu'il y a des missions ou un `/dispatch` ;
 - affiche un état « calcul en cours » explicite (pas un spinner muet de 30 s) ;
 - si tu exposes un réglage « qualité du calcul », mappe-le sur `maxSolvingSeconds` (5 s = rapide,
-  20-30 s = soigné) et affiche `solvingTimeSeconds` renvoyé comme confirmation.
+  20-30 s = soigné) et affiche `solvingBudgetSeconds` renvoyé comme confirmation.
 
 ## 8. Limite à connaître : la capacité
 
@@ -170,7 +170,7 @@ même s'il décharge entre-temps. Deux conséquences pratiques :
 
 ## 10. Exemple complet
 
-Requête `/optimization/optimize` — deux missions croisées :
+Requête `/v1/optimization/optimize` — deux missions croisées :
 
 ```json
 {
@@ -194,17 +194,17 @@ Réponse (abrégée, valeurs réelles mesurées) :
 {
   "feasible": true,
   "pairingViolations": 0,
-  "solvingTimeSeconds": 5,
+  "solvingBudgetSeconds": 5,
   "routes": [
     {
       "vehicleId": "vehicle-0",
       "durationSeconds": 9874,
       "distanceMeters": 221000,
       "stops": [
-        {"visitId": "M1-P", "shipmentId": "M1", "stopType": "PICKUP",   "arrivalTime": "2026-06-15T08:04:52"},
-        {"visitId": "M2-P", "shipmentId": "M2", "stopType": "PICKUP",   "arrivalTime": "2026-06-15T09:21:01"},
-        {"visitId": "M1-D", "shipmentId": "M1", "stopType": "DELIVERY", "arrivalTime": "2026-06-15T09:23:23"},
-        {"visitId": "M2-D", "shipmentId": "M2", "stopType": "DELIVERY", "arrivalTime": "2026-06-15T10:38:17"}
+        {"id": "M1-P", "shipmentId": "M1", "stopType": "PICKUP",   "arrivalTime": "2026-06-15T08:04:52"},
+        {"id": "M2-P", "shipmentId": "M2", "stopType": "PICKUP",   "arrivalTime": "2026-06-15T09:21:01"},
+        {"id": "M1-D", "shipmentId": "M1", "stopType": "DELIVERY", "arrivalTime": "2026-06-15T09:23:23"},
+        {"id": "M2-D", "shipmentId": "M2", "stopType": "DELIVERY", "arrivalTime": "2026-06-15T10:38:17"}
       ]
     }
   ],

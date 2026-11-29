@@ -1,7 +1,7 @@
 package bzh.stackbzh.org.routing;
 
-import io.micrometer.core.instrument.Metrics;
 import bzh.stackbzh.org.common.InvalidRequestException;
+import io.micrometer.core.instrument.Metrics;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -21,7 +21,14 @@ public class MatrixService {
         this.maxPoints = maxPoints;
     }
 
-    public long[][] timeMatrixSeconds(List<double[]> points) {
+    /**
+     * Matrices N x N des durees (s) et des distances (m) : {@code durations[i][j]} = trajet i -> j. Le meme routage
+     * fournit les deux, les distances ne coutent donc rien de plus.
+     */
+    public record Matrix(long[][] durations, double[][] distances) {
+    }
+
+    public Matrix matrix(List<double[]> points) {
         int n = points.size();
         if (n > maxPoints) {
             throw new InvalidRequestException("Trop de points pour une matrice de temps : " + n
@@ -29,18 +36,25 @@ public class MatrixService {
         }
         // Metrique : taille des matrices demandees (cout quadratique), cf. /actuator/prometheus.
         Metrics.summary("itinero.matrix.points").record(n);
-        long[][] matrix = new long[n][n];
+        long[][] durations = new long[n][n];
+        double[][] distances = new double[n][n];
         IntStream.range(0, n).parallel().forEach(i -> {
             double[] from = points.get(i);
             for (int j = 0; j < n; j++) {
                 if (i == j) {
-                    matrix[i][j] = 0;
                     continue;
                 }
                 double[] to = points.get(j);
-                matrix[i][j] = engine.travelTimeSeconds(from[0], from[1], to[0], to[1]);
+                RoutingEngine.Leg leg = engine.travel(from[0], from[1], to[0], to[1]);
+                durations[i][j] = leg.durationSeconds();
+                distances[i][j] = Math.round(leg.distanceMeters() * 10.0) / 10.0;
             }
         });
-        return matrix;
+        return new Matrix(durations, distances);
+    }
+
+    /** Durees seules (optimisation). */
+    public long[][] timeMatrixSeconds(List<double[]> points) {
+        return matrix(points).durations();
     }
 }

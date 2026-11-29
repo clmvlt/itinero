@@ -202,7 +202,13 @@ public class RoutingEngine {
     }
 
     public long travelTimeSeconds(double fromLat, double fromLon, double toLat, double toLon) {
-        return bestPath(fromLat, fromLon, toLat, toLon, false).getTime() / 1000L;
+        return travel(fromLat, fromLon, toLat, toLon).durationSeconds();
+    }
+
+    /** Duree ET distance d'un trajet, sans geometrie (le meme calcul fournit les deux : matrice des distances gratuite). */
+    public Leg travel(double fromLat, double fromLon, double toLat, double toLon) {
+        ResponsePath path = bestPath(fromLat, fromLon, toLat, toLon, false);
+        return new Leg(path.getDistance(), path.getTime() / 1000L, new double[0][]);
     }
 
     private ResponsePath bestPath(double fromLat, double fromLon, double toLat, double toLon, boolean withPoints) {

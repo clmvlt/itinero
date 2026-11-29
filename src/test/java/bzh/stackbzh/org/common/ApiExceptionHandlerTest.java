@@ -47,7 +47,7 @@ class ApiExceptionHandlerTest {
 
     @Test
     void nonNumericParameterIsABadRequestNotAServerError() throws Exception {
-        mvc.perform(get("/geocoding/search").param("q", "rennes").param("limit", "abc"))
+        mvc.perform(get("/v1/geocoding/search").param("q", "rennes").param("limit", "abc"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value("Valeur invalide pour le parametre 'limit' : 'abc'."));
         verify(notifier, never()).notifyError(any(), any(), any());
@@ -55,14 +55,14 @@ class ApiExceptionHandlerTest {
 
     @Test
     void unknownResultTypeIsABadRequest() throws Exception {
-        mvc.perform(get("/geocoding/search").param("q", "rennes").param("types", "poi,chateau"))
+        mvc.perform(get("/v1/geocoding/search").param("q", "rennes").param("types", "poi,chateau"))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
     void typesParameterIsParsed() throws Exception {
         when(search.search(any(), anyInt(), any(), any(), any())).thenReturn(List.of());
-        mvc.perform(get("/geocoding/search").param("q", "rennes").param("types", "poi,street"))
+        mvc.perform(get("/v1/geocoding/search").param("q", "rennes").param("types", "poi,street"))
                 .andExpect(status().isOk());
         verify(search).search("rennes", 10, null, null, Set.of(
                 bzh.stackbzh.org.geocoding.GeoKind.POI, bzh.stackbzh.org.geocoding.GeoKind.STREET));
@@ -71,7 +71,7 @@ class ApiExceptionHandlerTest {
     @Test
     void pointWithoutRoadIsUnprocessableAndNotReported() throws Exception {
         when(engine.routeThrough(any())).thenThrow(new RoutingEngine.NoRouteException("Aucun itineraire possible : point en mer"));
-        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
+        mvc.perform(post("/v1/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.detail").value("Aucun itineraire possible : point en mer"));
         verify(notifier, never()).notifyError(any(), any(), any());
@@ -80,7 +80,7 @@ class ApiExceptionHandlerTest {
     @Test
     void engineDownIsUnavailableAndReported() throws Exception {
         when(engine.routeThrough(any())).thenThrow(new RoutingEngine.RoutingException("Moteur indisponible"));
-        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
+        mvc.perform(post("/v1/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isServiceUnavailable());
         verify(notifier).notifyError(any(), any(), any());
     }
@@ -88,7 +88,7 @@ class ApiExceptionHandlerTest {
     @Test
     void unexpectedErrorHidesInternalsFromTheClient() throws Exception {
         when(engine.routeThrough(any())).thenThrow(new IllegalStateException("secret interne"));
-        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
+        mvc.perform(post("/v1/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.detail").value("Erreur interne du serveur : voir les logs."));
         verify(notifier).notifyError(any(), any(), any());
@@ -96,7 +96,7 @@ class ApiExceptionHandlerTest {
 
     @Test
     void unreadableJsonDoesNotExposeJavaTypes() throws Exception {
-        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/v1/routing/route").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"from\":{\"lat\":\"x\",\"lon\":0}}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(
@@ -105,7 +105,7 @@ class ApiExceptionHandlerTest {
 
     @Test
     void invalidFieldIsNamedInTheResponse() throws Exception {
-        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/v1/routing/route").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"from\":{\"lat\":999,\"lon\":0},\"to\":{\"lat\":47,\"lon\":-1}}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("from.lat")));
@@ -114,13 +114,13 @@ class ApiExceptionHandlerTest {
     @Test
     void tooManyMatrixPointsIsABadRequest() throws Exception {
         String three = "{\"points\":[{\"lat\":48,\"lon\":-1},{\"lat\":48,\"lon\":-2},{\"lat\":48,\"lon\":-3}]}";
-        mvc.perform(post("/routing/matrix").contentType(MediaType.APPLICATION_JSON).content(three))
+        mvc.perform(post("/v1/routing/matrix").contentType(MediaType.APPLICATION_JSON).content(three))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
     void overlongQueryIsABadRequest() throws Exception {
-        mvc.perform(get("/geocoding/search").param("q", "a".repeat(201)))
+        mvc.perform(get("/v1/geocoding/search").param("q", "a".repeat(201)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("trop long")));
         verify(notifier, never()).notifyError(any(), any(), any());
@@ -128,7 +128,7 @@ class ApiExceptionHandlerTest {
 
     @Test
     void nonFinitePositionIsABadRequest() throws Exception {
-        mvc.perform(get("/geocoding/search").param("q", "rennes").param("lat", "NaN").param("lon", "-1.6"))
+        mvc.perform(get("/v1/geocoding/search").param("q", "rennes").param("lat", "NaN").param("lon", "-1.6"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -136,7 +136,7 @@ class ApiExceptionHandlerTest {
     void internalIllegalArgumentIsAServerErrorNotAClientError() throws Exception {
         // Une IAE levee par une bibliotheque ou un bug n'est pas la faute du client : 500 notifie, message masque.
         when(engine.routeThrough(any())).thenThrow(new IllegalArgumentException("detail interne GraphHopper"));
-        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
+        mvc.perform(post("/v1/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.detail").value("Erreur interne du serveur : voir les logs."));
         verify(notifier).notifyError(any(), any(), any());
@@ -145,7 +145,7 @@ class ApiExceptionHandlerTest {
     @Test
     void busyServerAnswers429WithRetryAfterAndIsNotReported() throws Exception {
         when(engine.routeThrough(any())).thenThrow(new ConcurrencyLimiter.TooManyRequestsException("Serveur occupe"));
-        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
+        mvc.perform(post("/v1/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
                         .string("Retry-After", String.valueOf(ConcurrencyLimiter.RETRY_AFTER_SECONDS)))
@@ -157,7 +157,7 @@ class ApiExceptionHandlerTest {
     void clientDisconnectIsNotReported() throws Exception {
         when(engine.routeThrough(any())).thenThrow(new IllegalStateException("ecriture impossible",
                 new java.io.IOException("Broken pipe")));
-        mvc.perform(post("/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE));
+        mvc.perform(post("/v1/routing/route").contentType(MediaType.APPLICATION_JSON).content(ROUTE));
         verify(notifier, never()).notifyError(any(), any(), any());
     }
 }

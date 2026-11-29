@@ -24,18 +24,20 @@ public class OpenApiConfig {
                         .title("spring-org API")
                         .version(build != null ? build.getVersion() : "dev")
                         .description("""
-                                API **100 % locale** (aucune dependance a une API externe a l'execution) reunissant trois briques :
+                                API **100 % locale** (aucune dependance a une API externe a l'execution) reunissant trois briques.
+                                **Contrat v1** : toutes les routes metier sont prefixees par `/v1` ; `/status`, `/actuator/*` \
+                                et la documentation restent a la racine (changements depuis la v0 : `docs/migration-v1.md`).
 
-                                1. **Routing** (`/routing`) — calcul d'itineraire et de matrices de temps via GraphHopper embarque, \
+                                1. **Routing** (`/v1/routing`) — calcul d'itineraire et de matrices de temps et de distances via GraphHopper embarque, \
                                 a partir d'un extrait OpenStreetMap de la France.
-                                2. **Optimisation** (`/optimization`) — resolution de tournees via Timefold : \
+                                2. **Optimisation** (`/v1/optimization`) — resolution de tournees via Timefold : \
                                 `/optimize` = ordre de passage optimal de N points (TSP/VRP/VRPTW, minimise le temps total) ; \
                                 `/dispatch` = **repartition automatique** de N points (une centaine ou plus) en K tournees \
                                 **equilibrees en duree** (zones geographiques coherentes, chaque vehicule utilise), sans \
                                 s'appuyer sur la capacite ; temps de resolution choisi par requete. \
                                 Les deux acceptent en OPTION des **missions appairees** (`shipments` : chargement a un \
                                 endroit -> enlevement a un autre), servies par le meme vehicule et dans cet ordre.
-                                3. **Geocoding** (`/geocoding`) — recherche / autocompletion d'adresses, de voies et de communes \
+                                3. **Geocoding** (`/v1/geocoding`) — recherche / autocompletion d'adresses, de voies et de communes \
                                 (Base Adresse Nationale, BAN) et de **points d'interet** (commerces, enseignes, services publics, \
                                 gares... extraits du meme fichier OpenStreetMap que le routing), via des index Lucene locaux.
 
@@ -45,7 +47,7 @@ public class OpenApiConfig {
                                 les moteurs charges avec les donnees existantes (l'API reste servie pendant ce temps), si la source publie une \
                                 version plus recente (requete HEAD, comparaison `Last-Modified` avec la version locale) ; **(2) tous les \
                                 dimanches a 8h** (heure de Paris). Une mise a jour re-telecharge le fichier, reconstruit le graphe / les index \
-                                et bascule a chaud. Pendant la reconstruction du graphe routier, `/routing` et `/optimization` renvoient \
+                                et bascule a chaud. Pendant la reconstruction du graphe routier, `/v1/routing` et `/v1/optimization` renvoient \
                                 **503** ; le geocoding reste disponible pendant la reconstruction de ses index. Chaque execution produit un \
                                 **compte rendu** (declencheur, machine, versions publiees avant/apres, tailles, noeuds/aretes du graphe, \
                                 adresses indexees, durees) publie sur le webhook Discord configure et resume dans `GET /status` \
@@ -56,8 +58,8 @@ public class OpenApiConfig {
                                 - `200` succes
                                 - `400` requete invalide (validation des champs, parametre non numerique, coordonnees hors bornes)
                                 - `422` requete correcte mais sans solution (point en mer, aucune route entre deux points) : inutile de reessayer
-                                - `429` trop de traitements lourds simultanes (resolutions `/optimization/*`, matrices \
-                                `/routing/matrix`) : reessayer apres le delai de l'en-tete `Retry-After` (secondes)
+                                - `429` trop de traitements lourds simultanes (resolutions `/v1/optimization/*`, matrices \
+                                `/v1/routing/matrix`) : reessayer apres le delai de l'en-tete `Retry-After` (secondes)
                                 - `500` erreur interne imprevue (detail dans les logs du serveur uniquement)
                                 - `503` sous-systeme indisponible (donnees absentes / en cours de (re)construction)
 

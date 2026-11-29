@@ -13,7 +13,7 @@ import java.util.List;
         - point a point : renseigner `from` et `to` ;
         - multi-points ordonne : renseigner `points` (>= 2 elements). L'itineraire passe par \
         tous les points DANS L'ORDRE FOURNI (aucune reoptimisation ; pour reordonner, utiliser \
-        /optimization/optimize). Si `points` est present, il prime sur `from`/`to`.""")
+        /v1/optimization/optimize). Si `points` est present, il prime sur `from`/`to`.""")
 public record RouteRequest(
         @Schema(description = "Point de depart (mode point a point). Requis si `points` est absent.",
                 nullable = true)

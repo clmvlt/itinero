@@ -59,7 +59,7 @@ public record DispatchRequest(
                 + "resultat correct et 20-30 s un tres bon resultat. Omis = defaut serveur "
                 + "`app.optimization.dispatch.default-solving-seconds` (10 s). Plafonne SILENCIEUSEMENT a "
                 + "`app.optimization.dispatch.max-solving-seconds` (60 s) : la valeur effectivement appliquee est "
-                + "renvoyee dans `solvingTimeSeconds`.",
+                + "renvoyee dans `solvingBudgetSeconds` (temps mesure : `solvingDurationMillis`).",
                 example = "20", defaultValue = "10", nullable = true, minimum = "1")
         @Min(1) Integer maxSolvingSeconds,
 

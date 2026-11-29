@@ -1,6 +1,7 @@
 package bzh.stackbzh.org.data;
 
 import bzh.stackbzh.org.notification.DiscordNotifier;
+import bzh.stackbzh.org.status.DataUpdateState;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -128,24 +129,24 @@ public final class DataUpdateReport {
      * {@code UP_TO_DATE} (rien a faire), {@code PARTIAL} (un echec parmi d'autres, ou une reconstruction
      * incomplete), {@code FAILED} (tout en echec).
      */
-    public String overallState() {
+    public DataUpdateState overallState() {
         long failed = datasets.stream().filter(d -> d.outcome() == Outcome.FAILED).count();
         if (!datasets.isEmpty() && failed == datasets.size()) {
-            return "FAILED";
+            return DataUpdateState.FAILED;
         }
         if (failed > 0 || datasets.stream().anyMatch(d -> d.outcome() == Outcome.DEGRADED)) {
-            return "PARTIAL";
+            return DataUpdateState.PARTIAL;
         }
         boolean changed = datasets.stream()
                 .anyMatch(d -> d.outcome() == Outcome.UPDATED || d.outcome() == Outcome.INSTALLED);
-        return changed ? "SUCCESS" : "UP_TO_DATE";
+        return changed ? DataUpdateState.SUCCESS : DataUpdateState.UP_TO_DATE;
     }
 
     public DiscordNotifier.Level level() {
         return switch (overallState()) {
-            case "FAILED" -> DiscordNotifier.Level.ERROR;
-            case "PARTIAL" -> DiscordNotifier.Level.WARNING;
-            case "SUCCESS" -> DiscordNotifier.Level.SUCCESS;
+            case FAILED -> DiscordNotifier.Level.ERROR;
+            case PARTIAL -> DiscordNotifier.Level.WARNING;
+            case SUCCESS -> DiscordNotifier.Level.SUCCESS;
             default -> DiscordNotifier.Level.INFO;
         };
     }

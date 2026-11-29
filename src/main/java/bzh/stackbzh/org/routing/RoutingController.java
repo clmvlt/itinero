@@ -25,11 +25,11 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/routing")
+@RequestMapping("/v1/routing")
 @Tag(name = "Routing", description = """
         Calcul d'itineraires et de matrices de temps via GraphHopper embarque \
         (extrait OpenStreetMap de la France). Necessite que le graphe routier soit charge \
-        (voir GET /routing/status). Sinon : 503.""")
+        (voir GET /v1/routing/status). Sinon : 503.""")
 public class RoutingController {
 
     private final RoutingEngine engine;
@@ -61,7 +61,7 @@ public class RoutingController {
                     - **point a point** : fournir `from` et `to` ;
                     - **multi-points ordonne** : fournir `points` (>= 2 elements). L'itineraire passe \
                     par tous les points DANS L'ORDRE FOURNI (aucune reoptimisation : pour reordonner, \
-                    utiliser POST /optimization/optimize). Chaque paire consecutive est routee, puis les \
+                    utiliser POST /v1/optimization/optimize). Chaque paire consecutive est routee, puis les \
                     troncons sont concatenes en une trace continue (sans point en double aux jonctions).
 
                     Retour : `distanceMeters` et `durationSeconds` cumules sur tout le parcours, plus la \
@@ -82,7 +82,7 @@ public class RoutingController {
         RoutingEngine.Leg route = engine.routeThrough(toLatLon(request.waypoints()));
         double[][] points = format == GeometryFormat.POINTS ? route.geometry() : null;
         String polyline = format == GeometryFormat.NONE ? null : GeometryEncoder.encodePolyline(route.geometry());
-        return new RouteResponse(route.distanceMeters(), route.durationSeconds(), format.name(), points, polyline);
+        return new RouteResponse(route.distanceMeters(), route.durationSeconds(), format, points, polyline);
     }
 
     private static List<double[]> toLatLon(List<Coordinate> coordinates) {
@@ -90,11 +90,12 @@ public class RoutingController {
     }
 
     @PostMapping("/matrix")
-    @Operation(summary = "Matrice des temps de trajet",
+    @Operation(summary = "Matrices des temps de trajet et des distances",
             description = """
-                    Calcule la matrice NxN des temps de trajet (secondes) entre tous les points fournis.
-                    `durationsSeconds[i][j]` = temps pour aller du point i au point j (peut etre asymetrique \
-                    a cause des sens uniques ; la diagonale vaut 0).
+                    Calcule les matrices NxN des temps de trajet (secondes) et des distances routieres (metres) \
+                    entre tous les points fournis. `durationSeconds[i][j]` = temps pour aller du point i au point j, \
+                    `distanceMeters[i][j]` = distance du meme itineraire (asymetriques possibles a cause des sens \
+                    uniques ; la diagonale vaut 0). Les distances viennent du meme calcul : aucun cout supplementaire.
                     Utilise en amont d'une optimisation. Cout : N*N routages (rapide grace aux Contraction Hierarchies). \
                     Le nombre de points est plafonne par `app.routing.max-matrix-points` (defaut 1000). \
                     Au plus `app.routing.max-concurrent-matrices` (defaut 4) matrices sont calculees en meme temps : \
@@ -114,8 +115,8 @@ public class RoutingController {
     public MatrixResponse matrix(@Valid @RequestBody MatrixRequest request) {
         try (ConcurrencyLimiter.Permit permit = matrixLimiter.acquire()) {
             List<double[]> points = toLatLon(request.points());
-            long[][] durations = matrixService.timeMatrixSeconds(points);
-            return new MatrixResponse(points.size(), durations);
+            MatrixService.Matrix matrix = matrixService.matrix(points);
+            return new MatrixResponse(points.size(), matrix.durations(), matrix.distances());
         }
     }
 }

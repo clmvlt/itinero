@@ -16,6 +16,8 @@ import bzh.stackbzh.org.optimization.dto.DispatchResponse;
 import bzh.stackbzh.org.optimization.dto.OptimizeRequest;
 import bzh.stackbzh.org.optimization.dto.OptimizeResponse;
 import bzh.stackbzh.org.optimization.dto.ShipmentDto;
+import bzh.stackbzh.org.optimization.dto.SkipReason;
+import bzh.stackbzh.org.optimization.dto.TimeWindowStatus;
 import bzh.stackbzh.org.optimization.dto.VisitDto;
 import bzh.stackbzh.org.routing.GeometryEncoder;
 import bzh.stackbzh.org.routing.MatrixService;
@@ -68,7 +70,6 @@ public class OptimizationService {
 
     private static final Logger log = LoggerFactory.getLogger(OptimizationService.class);
     private static final int UNLIMITED_CAPACITY = Integer.MAX_VALUE / 2;
-    private static final String STATUS_OK = "OK";
 
     private final MatrixService matrixService;
     private final RoutingEngine routingEngine;
@@ -121,15 +122,18 @@ public class OptimizationService {
                 hasPairedShipment(request.resolvedShipments()));
         Prepared p = prepare(request.depot(), specs, request.departureTime(), request.maxWaitingSeconds());
         if (p.visits().isEmpty()) {
-            return new OptimizeResponse("n/a", true, 0, 0, p.maxWaiting(), solvingSeconds, 0, 0,
+            return new OptimizeResponse("n/a", true, 0, 0, 0, p.maxWaiting(), solvingSeconds, 0, 0, 0,
                     new ArrayList<>(), p.skipped());
         }
         VehicleRoutePlan problem = buildProblem(p, request.resolvedVehicleCount(), request.vehicleCapacity(), false);
+        long t0 = System.nanoTime();
         VehicleRoutePlan solution = solve(problem,
                 solvingSeconds == null ? null : Duration.ofSeconds(solvingSeconds));
+        long solvingMillis = (System.nanoTime() - t0) / 1_000_000;
         Routes r = buildRoutes(solution, p, request.resolvedGeometryFormat());
-        return new OptimizeResponse(r.score(), r.feasible(), r.violations(), r.pairingViolations(), p.maxWaiting(),
-                solvingSeconds, r.totalDriving(), r.totalDistance(), r.routes(), p.skipped());
+        return new OptimizeResponse(r.score(), r.feasible(), r.violations(), r.pairingViolations(),
+                r.capacityViolations(), p.maxWaiting(), solvingSeconds, solvingMillis, r.totalDriving(),
+                r.totalDistance(), r.routes(), p.skipped());
     }
 
     // ------------------------------------------------------------------ /dispatch
@@ -140,14 +144,15 @@ public class OptimizationService {
         List<VisitSpec> specs = toSpecs(request.resolvedVisits(), request.resolvedShipments());
         Prepared p = prepare(request.depot(), specs, request.departureTime(), request.maxWaitingSeconds());
         if (p.visits().isEmpty()) {
-            return new DispatchResponse("n/a", true, 0, 0, p.maxWaiting(), solvingSeconds, vehicleCount, 0, 0, 0, 0,
-                    new DispatchResponse.BalanceDto(0, 0, 0, 0), new ArrayList<>(), p.skipped());
+            return new DispatchResponse("n/a", true, 0, 0, 0, p.maxWaiting(), solvingSeconds, 0, vehicleCount, 0, 0,
+                    0, 0, new DispatchResponse.BalanceDto(0, 0, 0, 0), new ArrayList<>(), p.skipped());
         }
         VehicleRoutePlan problem = buildProblem(p, vehicleCount, request.vehicleCapacity(), true);
-        long t0 = System.currentTimeMillis();
+        long t0 = System.nanoTime();
         VehicleRoutePlan solution = solve(problem, Duration.ofSeconds(solvingSeconds));
+        long solvingMillis = (System.nanoTime() - t0) / 1_000_000;
         log.info("Dispatch : {} visites reparties en {} tournees en {} ms (budget {} s), score {}",
-                p.visits().size(), vehicleCount, System.currentTimeMillis() - t0, solvingSeconds, solution.getScore());
+                p.visits().size(), vehicleCount, solvingMillis, solvingSeconds, solution.getScore());
         Routes r = buildRoutes(solution, p, request.resolvedGeometryFormat());
 
         long longest = 0;
@@ -169,9 +174,9 @@ public class OptimizationService {
                 ? new DispatchResponse.BalanceDto(0, 0, 0, 0)
                 : new DispatchResponse.BalanceDto(longest, shortest, Math.round((double) sumUsed / used), longest - shortest);
 
-        return new DispatchResponse(r.score(), r.feasible(), r.violations(), r.pairingViolations(), p.maxWaiting(),
-                solvingSeconds, vehicleCount, used, r.totalDriving(), r.totalDistance(), totalDuration, balance,
-                r.routes(), p.skipped());
+        return new DispatchResponse(r.score(), r.feasible(), r.violations(), r.pairingViolations(),
+                r.capacityViolations(), p.maxWaiting(), solvingSeconds, solvingMillis, vehicleCount, used,
+                r.totalDriving(), r.totalDistance(), totalDuration, balance, r.routes(), p.skipped());
     }
 
     /** Budget de resolution effectif de /dispatch : requete sinon defaut serveur, plafonne par la config. */
@@ -207,8 +212,9 @@ public class OptimizationService {
     }
 
     /** Sortie commune de la construction des tournees. */
-    private record Routes(String score, boolean feasible, int violations, int pairingViolations, long totalDriving,
-                          double totalDistance, List<OptimizeResponse.RouteDto> routes) {
+    private record Routes(String score, boolean feasible, int violations, int pairingViolations,
+                          int capacityViolations, long totalDriving, double totalDistance,
+                          List<OptimizeResponse.RouteDto> routes) {
     }
 
     /**
@@ -341,7 +347,7 @@ public class OptimizationService {
         for (VisitSpec spec : specs) {
             if (spec.pairedId() != null && skippedById.containsKey(spec.pairedId())
                     && routable.remove(spec.id()) != null) {
-                skippedById.put(spec.id(), newSkipped(spec, "PAIRED_POINT_SKIPPED", null));
+                skippedById.put(spec.id(), newSkipped(spec, SkipReason.PAIRED_POINT_SKIPPED, null));
             }
         }
 
@@ -449,7 +455,7 @@ public class OptimizationService {
         StringBuilder sb = new StringBuilder(
                 "Points non rattachables au reseau routier, exclus de la tournee :\n");
         for (OptimizeResponse.SkippedVisitDto s : skipped) {
-            sb.append("- ").append(s.name() != null ? s.name() : s.visitId())
+            sb.append("- ").append(s.name() != null ? s.name() : s.id())
                     .append(" (").append(s.lat()).append(", ").append(s.lon()).append(") : ")
                     .append(s.reason());
             if (s.snapDistanceMeters() != null) {
@@ -462,15 +468,16 @@ public class OptimizationService {
     }
 
     private static OptimizeResponse.SkippedVisitDto toSkipped(VisitSpec spec, RoutingEngine.PointCheck check) {
-        String reason = check.status() == RoutingEngine.PointStatus.TOO_FAR ? "TOO_FAR" : "UNROUTABLE";
+        SkipReason reason = check.status() == RoutingEngine.PointStatus.TOO_FAR
+                ? SkipReason.TOO_FAR : SkipReason.UNROUTABLE;
         Double distance = Double.isNaN(check.snapDistanceMeters()) ? null : check.snapDistanceMeters();
         return newSkipped(spec, reason, distance);
     }
 
-    private static OptimizeResponse.SkippedVisitDto newSkipped(VisitSpec spec, String reason, Double distance) {
+    private static OptimizeResponse.SkippedVisitDto newSkipped(VisitSpec spec, SkipReason reason, Double distance) {
         VisitDto dto = spec.dto();
         return new OptimizeResponse.SkippedVisitDto(spec.id(), dto.name(), dto.lat(), dto.lon(), reason, distance,
-                spec.shipmentId(), spec.stopType() == null ? null : spec.stopType().name());
+                spec.shipmentId(), spec.stopType());
     }
 
     /**
@@ -507,23 +514,28 @@ public class OptimizationService {
     private Routes buildRoutes(VehicleRoutePlan solution, Prepared p, GeometryFormat geometryFormat) {
         List<OptimizeResponse.RouteDto> routes = new ArrayList<>();
         int violations = 0;
+        int capacityViolations = 0;
         long grandTotalDriving = 0;
         double grandTotalDistance = 0;
 
         for (Vehicle vehicle : solution.getVehicles()) {
             OptimizeResponse.RouteDto route = buildRoute(vehicle, p, geometryFormat);
             routes.add(route);
-            violations += (int) route.stops().stream().filter(s -> !STATUS_OK.equals(s.timeWindowStatus())).count();
+            violations += (int) route.stops().stream()
+                    .filter(s -> s.timeWindowStatus() != TimeWindowStatus.OK).count();
+            if (vehicle.getTotalDemand() > vehicle.getCapacity()) {
+                capacityViolations++;
+            }
             grandTotalDriving += route.drivingTimeSeconds();
             grandTotalDistance += route.distanceMeters();
         }
 
         int pairingViolations = countPairingViolations(solution);
         boolean hardOk = solution.getScore() != null && solution.getScore().hardScore() == 0;
-        boolean feasible = hardOk && violations == 0 && pairingViolations == 0;
+        boolean feasible = hardOk && violations == 0 && pairingViolations == 0 && capacityViolations == 0;
         String score = solution.getScore() != null ? solution.getScore().toString() : "n/a";
-        return new Routes(score, feasible, violations, pairingViolations, grandTotalDriving, grandTotalDistance,
-                routes);
+        return new Routes(score, feasible, violations, pairingViolations, capacityViolations, grandTotalDriving,
+                grandTotalDistance, routes);
     }
 
     private OptimizeResponse.RouteDto buildRoute(Vehicle vehicle, Prepared p, GeometryFormat geometryFormat) {
@@ -588,15 +600,15 @@ public class OptimizationService {
         long waiting = secondsBetween(arrival, serviceStart);
         long late = windowEnd != null && arrival.isAfter(windowEnd) ? secondsBetween(windowEnd, arrival) : 0;
         long excessiveWaiting = maxWaiting != null ? Math.max(0, waiting - maxWaiting) : 0;
-        String status = late > 0 ? "LATE" : excessiveWaiting > 0 ? "WAITING_TOO_LONG" : STATUS_OK;
+        TimeWindowStatus status = late > 0 ? TimeWindowStatus.LATE
+                : excessiveWaiting > 0 ? TimeWindowStatus.WAITING_TOO_LONG : TimeWindowStatus.OK;
         Location location = visit.getLocation();
         return new OptimizeResponse.StopDto(
                 visit.getId(), visit.getName(), location.getLat(), location.getLon(),
                 leg, cumulativeDistance, cumulativeDriving,
                 arrival, serviceStart, plusSeconds(serviceStart, visit.getServiceDurationSeconds()),
                 windowStart, windowEnd, waiting, excessiveWaiting, late,
-                status, visit.getDemand(), visit.getShipmentId(),
-                visit.getStopType() == null ? null : visit.getStopType().name());
+                status, visit.getDemand(), visit.getShipmentId(), visit.getStopType());
     }
 
     /**
@@ -641,7 +653,8 @@ public class OptimizationService {
 
     private static OptimizeResponse.LegDto toLegDto(RoutingEngine.Leg leg, GeometryFormat format) {
         double[][] points = format == GeometryFormat.POINTS ? leg.geometry() : null;
-        String polyline = format == GeometryFormat.POLYLINE ? GeometryEncoder.encodePolyline(leg.geometry()) : null;
+        // Meme regle que /v1/routing/route : polyligne pour POINTS et POLYLINE, rien pour NONE.
+        String polyline = format == GeometryFormat.NONE ? null : GeometryEncoder.encodePolyline(leg.geometry());
         return new OptimizeResponse.LegDto(leg.distanceMeters(), leg.durationSeconds(), points, polyline);
     }
 }

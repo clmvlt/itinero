@@ -9,6 +9,7 @@ import bzh.stackbzh.org.geocoding.AddressSearchService;
 import bzh.stackbzh.org.notification.DiscordNotifier;
 import bzh.stackbzh.org.routing.RoutingEngine;
 import bzh.stackbzh.org.status.ComponentState;
+import bzh.stackbzh.org.status.DataUpdateState;
 import bzh.stackbzh.org.status.StatusRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -160,7 +161,7 @@ public class DataUpdateService {
             log.error("Mise a jour des donnees ({}) : erreur inattendue.", trigger.label(), e);
             long now = System.currentTimeMillis();
             String cause = DataDownloadService.describe(e);
-            status.setDataUpdate(new StatusRegistry.DataUpdateInfo(trigger.label(), "FAILED", now, now,
+            status.setDataUpdate(new StatusRegistry.DataUpdateInfo(trigger.label(), DataUpdateState.FAILED, now, now,
                     "Erreur inattendue : " + cause));
             notifier.notifyError("Mise a jour des donnees en echec - " + trigger.label(),
                     "**Machine** : " + machineLine() + "\nErreur inattendue : " + cause);
@@ -174,14 +175,14 @@ public class DataUpdateService {
         Instant startedAt = Instant.now();
         DataUpdateReport report = new DataUpdateReport(trigger, startedAt, host, user, pid);
         log.info("=== Mise a jour des donnees ({}) : debut ===", trigger.label());
-        status.setDataUpdate(new StatusRegistry.DataUpdateInfo(trigger.label(), "RUNNING", startedAt.toEpochMilli(),
+        status.setDataUpdate(new StatusRegistry.DataUpdateInfo(trigger.label(), DataUpdateState.RUNNING, startedAt.toEpochMilli(),
                 null, "Verification des versions publiees..."));
 
         List<Plan> plans = List.of(plan(osm, osmInitial), plan(ban, banInitial));
         List<Plan> stale = plans.stream().filter(Plan::needsDownload).toList();
         if (!stale.isEmpty()) {
             notifyStart(trigger, stale);
-            status.setDataUpdate(new StatusRegistry.DataUpdateInfo(trigger.label(), "RUNNING", startedAt.toEpochMilli(),
+            status.setDataUpdate(new StatusRegistry.DataUpdateInfo(trigger.label(), DataUpdateState.RUNNING, startedAt.toEpochMilli(),
                     null, "Telechargement et reconstruction : "
                     + stale.stream().map(p -> p.dataset().shortLabel()).collect(Collectors.joining(", "))));
         }

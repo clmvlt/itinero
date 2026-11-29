@@ -1,5 +1,6 @@
 package bzh.stackbzh.org.data;
 
+import bzh.stackbzh.org.status.DataUpdateState;
 import bzh.stackbzh.org.data.DataDownloadService.DownloadResult;
 import bzh.stackbzh.org.data.DataDownloadService.RemoteInfo;
 import bzh.stackbzh.org.geocoding.AddressSearchService;
@@ -89,7 +90,7 @@ class DataUpdateServiceTest {
     void nothingIsDownloadedWhenEverythingIsUpToDate() {
         service.run(UpdateTrigger.SCHEDULED);
         verify(downloads, never()).download(any(), any(), anyBoolean());
-        assertEquals("UP_TO_DATE", status.lastDataUpdate().state());
+        assertEquals(DataUpdateState.UP_TO_DATE, status.lastDataUpdate().state());
         verify(notifier).notify(any(), any(), eq(DiscordNotifier.Level.INFO));
     }
 
@@ -100,7 +101,7 @@ class DataUpdateServiceTest {
         verify(downloads).download(BAN_URL, ban, false); // jamais tamponne par le telechargement lui-meme
         verify(search).reload();
         assertEquals(PUBLISHED, DataDownloadService.localVersion(ban));
-        assertEquals("SUCCESS", status.lastDataUpdate().state());
+        assertEquals(DataUpdateState.SUCCESS, status.lastDataUpdate().state());
     }
 
     @Test
@@ -112,7 +113,7 @@ class DataUpdateServiceTest {
         service.run(UpdateTrigger.SCHEDULED);
 
         // Le geocoding reste pret (ancien index) : avant, ce cas etait rapporte « mis a jour ».
-        assertEquals("PARTIAL", status.lastDataUpdate().state());
+        assertEquals(DataUpdateState.PARTIAL, status.lastDataUpdate().state());
         assertTrue(status.lastDataUpdate().summary().contains("ancienne version conservee"),
                 status.lastDataUpdate().summary());
         assertTrue(status.lastDataUpdate().summary().contains("nom_voie"), status.lastDataUpdate().summary());
@@ -127,7 +128,7 @@ class DataUpdateServiceTest {
 
         service.run(UpdateTrigger.SCHEDULED);
 
-        assertEquals("PARTIAL", status.lastDataUpdate().state());
+        assertEquals(DataUpdateState.PARTIAL, status.lastDataUpdate().state());
         assertTrue(status.lastDataUpdate().summary().contains("moteur indisponible"));
         assertEquals(OLD, DataDownloadService.localVersion(osm));
         verify(search, never()).rebuildPoiIndex();
@@ -142,7 +143,7 @@ class DataUpdateServiceTest {
         service.run(UpdateTrigger.SCHEDULED);
 
         verify(routing).reload(true);
-        assertEquals("PARTIAL", status.lastDataUpdate().state(), "orange : le graphe est a jour, pas les POI");
+        assertEquals(DataUpdateState.PARTIAL, status.lastDataUpdate().state(), "orange : le graphe est a jour, pas les POI");
         assertEquals(PUBLISHED, DataDownloadService.localVersion(osm), "le graphe, couteux, n'est pas refait");
         verify(notifier).notify(any(), contains("points d'interet"), eq(DiscordNotifier.Level.WARNING));
     }
@@ -179,7 +180,7 @@ class DataUpdateServiceTest {
         assertTrue(lock.tryAcquire("chargement initial des donnees"));
         try {
             service.runOnStartup(null, null);
-            assertEquals("UP_TO_DATE", status.lastDataUpdate().state());
+            assertEquals(DataUpdateState.UP_TO_DATE, status.lastDataUpdate().state());
             assertEquals("chargement initial des donnees", lock.holder());
         } finally {
             lock.release();
@@ -192,7 +193,7 @@ class DataUpdateServiceTest {
         // Throwable : une OutOfMemoryError laissait l'etat RUNNING pour toujours.
         when(downloads.head(OSM_URL)).thenThrow(new StackOverflowError("simulee"));
         service.run(UpdateTrigger.SCHEDULED);
-        assertEquals("FAILED", status.lastDataUpdate().state());
+        assertEquals(DataUpdateState.FAILED, status.lastDataUpdate().state());
         assertTrue(!lock.isHeld(), "le verrou est rendu");
     }
 }

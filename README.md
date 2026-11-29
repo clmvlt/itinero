@@ -69,9 +69,12 @@ est décrit avec des exemples. C'est la référence à jour de l'API.
 
 ## Endpoints
 
+Contrat **v1** : toutes les routes métier sont préfixées par `/v1`. `/status`, `/actuator/*` et Swagger restent à
+la racine. Changements depuis l'ancienne version (chemins, champs renommés) : [docs/migration-v1.md](docs/migration-v1.md).
+
 ### Routing
-- `GET /routing/status`
-- `POST /routing/route` — itinéraire **point à point** (`from`/`to`) **ou multi-points
+- `GET /v1/routing/status`
+- `POST /v1/routing/route` — itinéraire **point à point** (`from`/`to`) **ou multi-points
   ordonné** (`points[]`, ≥ 2). Renvoie distance, durée et géométrie cumulées.
   ```json
   { "points": [
@@ -82,10 +85,11 @@ est décrit avec des exemples. C'est la référence à jour de l'API.
   ```
   `geometryFormat` : `POINTS` (tableau `[lat,lon]`, défaut), `POLYLINE` (chaîne encodée
   compacte) ou `NONE`. `geometryPolyline` est toujours renseigné sauf en `NONE`.
-- `POST /routing/matrix` — matrice N×N des temps de trajet.
+- `POST /v1/routing/matrix` — matrices N×N des temps de trajet (`durationSeconds`) et des distances
+  (`distanceMeters`).
 
 ### Optimisation de tournée
-- `POST /optimization/optimize` — ordre de passage optimal depuis/vers un dépôt commun.
+- `POST /v1/optimization/optimize` — ordre de passage optimal depuis/vers un dépôt commun.
   ```json
   {
     "depot": {"lat": 48.1173, "lon": -1.6778},
@@ -100,7 +104,7 @@ est décrit avec des exemples. C'est la référence à jour de l'API.
   distance/durée/géométrie, par arrêt les cumuls et heures d'arrivée/départ, et la
   **géométrie complète de la tournée** (`routes[].geometry` / `geometryPolyline`).
   `vehicleCapacity` omis = illimité ; `demand`/`serviceDurationSeconds` omis = 0.
-- `POST /optimization/dispatch` — **répartition automatique** de N points (ex : 100) en K tournées
+- `POST /v1/optimization/dispatch` — **répartition automatique** de N points (ex : 100) en K tournées
   (`vehicleCount`, ex : 5) **équilibrées en durée**, chacune ordonnée et couvrant une zone
   géographique cohérente. Aucune capacité nécessaire : l'objectif du solveur est la somme des
   carrés des durées de tournée (réduit le temps global et l'écart entre chauffeurs).
@@ -115,7 +119,7 @@ est décrit avec des exemples. C'est la référence à jour de l'API.
   ```
   `maxSolvingSeconds` (défaut 10 s, plafond 60 s) : la requête dure au moins ce temps, plus la
   matrice. Réponse : `routes[]` (une par véhicule, avec `durationSeconds`), `balance`
-  (plus longue / plus courte / moyenne / écart), `usedVehicleCount`, `solvingTimeSeconds`.
+  (plus longue / plus courte / moyenne / écart), `usedVehicleCount`, `solvingBudgetSeconds`.
 - **Missions appairées (`shipments`) — option des DEUX routes ci-dessus.** Quand une marchandise
   doit être **chargée à un endroit puis déposée à un autre**, il ne suffit pas de lister deux
   points : l'API doit garantir que les deux arrêts sont sur le **même véhicule** et que le
@@ -146,12 +150,12 @@ est décrit avec des exemples. C'est la référence à jour de l'API.
   exactement comme avant.**
 
 ### Géocodage
-- `GET /geocoding/status`
-- `GET /geocoding/search?q=rue du bocage&limit=10` — voies (une par commune)
-- `GET /geocoding/search?q=12 bis rue du bocage rennes` — adresse précise
-- `GET /geocoding/search?q=rennes` — commune
-- `GET /geocoding/search?q=carrefour rennes` — point d'intérêt, par nom ou enseigne
-- `GET /geocoding/search?q=boulangerie&lat=48.11&lon=-1.68&types=poi` — par type, les plus proches d'abord
+- `GET /v1/geocoding/status`
+- `GET /v1/geocoding/search?q=rue du bocage&limit=10` — voies (une par commune)
+- `GET /v1/geocoding/search?q=12 bis rue du bocage rennes` — adresse précise
+- `GET /v1/geocoding/search?q=rennes` — commune
+- `GET /v1/geocoding/search?q=carrefour rennes` — point d'intérêt, par nom ou enseigne
+- `GET /v1/geocoding/search?q=boulangerie&lat=48.11&lon=-1.68&types=poi` — par type, les plus proches d'abord
 
   Tolérant aux accents, apostrophes, abréviations (`st`, `bd`, `av`...), mots vides et fautes de frappe (`carefour`).
   Chaque résultat indique son `type` : `housenumber`, `street`, `municipality` ou `poi` ; `types` restreint la recherche.

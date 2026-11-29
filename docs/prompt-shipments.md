@@ -34,8 +34,8 @@ séparée aurait dupliqué le choix « ordonner » vs « répartir » sans rien 
 
 | Besoin | Route |
 |---|---|
-| Une tournée (ou minimiser le temps total) avec des missions | `POST /optimization/optimize` |
-| Répartir des missions entre K chauffeurs, tournées équilibrées | `POST /optimization/dispatch` |
+| Une tournée (ou minimiser le temps total) avec des missions | `POST /v1/optimization/optimize` |
+| Répartir des missions entre K chauffeurs, tournées équilibrées | `POST /v1/optimization/dispatch` |
 
 ## 3. Fonctionnement interne, étape par étape
 
@@ -118,7 +118,7 @@ Champs ajoutés :
 | Champ | Où | Rôle |
 |---|---|---|
 | `pairingViolations` | racine | Missions dont la règle n'est pas tenue. **0 attendu.** Recompté sur la réponse, indépendamment du score. |
-| `solvingTimeSeconds` | racine (`/optimize`) | Budget réellement alloué. `null` = terminaison globale (1 s), cas d'une requête sans mission. |
+| `solvingBudgetSeconds` | racine (`/optimize`) | Budget réellement alloué. `null` = terminaison globale (1 s), cas d'une requête sans mission. |
 | `shipmentId` | `stops[]`, `skippedVisits[]` | Mission dont l'arrêt est une extrémité. `null` = arrêt simple. |
 | `stopType` | `stops[]`, `skippedVisits[]` | `PICKUP` \| `DELIVERY` \| `null`. |
 | `reason = PAIRED_POINT_SKIPPED` | `skippedVisits[]` | Ce point était bon, mais l'autre extrémité de sa mission ne l'était pas. |
@@ -152,7 +152,7 @@ donc rejetée par le solveur. D'où un budget de résolution plus généreux dè
 
 Ordres de grandeur : ~20 missions (40 arrêts) sont confortables avec 5 s ; au-delà de ~100 missions
 (200 arrêts), prévoir 30-60 s et un **timeout client ≥ 90 s** (le temps de la matrice s'ajoute au budget).
-La requête HTTP dure au moins `solvingTimeSeconds`.
+La requête HTTP dure au moins `solvingBudgetSeconds`.
 
 ## 9. Exemple
 
@@ -187,15 +187,15 @@ Réponse (abrégée) :
   "feasible": true,
   "pairingViolations": 0,
   "timeWindowViolations": 0,
-  "solvingTimeSeconds": 10,
+  "solvingBudgetSeconds": 10,
   "routes": [
     {
       "vehicleId": "vehicle-0",
       "stops": [
-        {"visitId": "M1-pickup",   "shipmentId": "M1", "stopType": "PICKUP",   "arrivalTime": "2026-06-15T08:21:00"},
-        {"visitId": "A",           "shipmentId": null, "stopType": null,       "arrivalTime": "2026-06-15T08:40:00"},
-        {"visitId": "M1-delivery", "shipmentId": "M1", "stopType": "DELIVERY", "arrivalTime": "2026-06-15T09:55:00"},
-        {"visitId": "M2-pickup",   "shipmentId": "M2", "stopType": "PICKUP",   "arrivalTime": "2026-06-15T10:30:00"}
+        {"id": "M1-pickup",   "shipmentId": "M1", "stopType": "PICKUP",   "arrivalTime": "2026-06-15T08:21:00"},
+        {"id": "A",           "shipmentId": null, "stopType": null,       "arrivalTime": "2026-06-15T08:40:00"},
+        {"id": "M1-delivery", "shipmentId": "M1", "stopType": "DELIVERY", "arrivalTime": "2026-06-15T09:55:00"},
+        {"id": "M2-pickup",   "shipmentId": "M2", "stopType": "PICKUP",   "arrivalTime": "2026-06-15T10:30:00"}
       ]
     }
   ],
@@ -214,7 +214,7 @@ normal et souhaitable (le camion transporte plusieurs marchandises à la fois).
 - Toujours vérifier `pairingViolations == 0`, `feasible` et `skippedVisits` avant d'afficher.
 - Relier les deux arrêts via `stops[].shipmentId` ; l'icône / la couleur peut suivre `stopType`.
 - Renseigner `departureTime` dès qu'une extrémité a une fenêtre horaire.
-- Prévoir un timeout HTTP large et un état « calcul en cours » pendant `solvingTimeSeconds`.
+- Prévoir un timeout HTTP large et un état « calcul en cours » pendant `solvingBudgetSeconds`.
 - Ne supposer aucune symétrie de la matrice des temps.
 
 ## 11. Limites connues

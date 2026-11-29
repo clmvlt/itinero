@@ -22,7 +22,7 @@ public class StatusRegistry {
      * {@code state} : RUNNING, SUCCESS, UP_TO_DATE, PARTIAL ou FAILED ;
      * {@code finishedAtMillis} null tant que la mise a jour est en cours.
      */
-    public record DataUpdateInfo(String trigger, String state, long startedAtMillis, Long finishedAtMillis,
+    public record DataUpdateInfo(String trigger, DataUpdateState state, long startedAtMillis, Long finishedAtMillis,
                                  String summary) {
     }
 

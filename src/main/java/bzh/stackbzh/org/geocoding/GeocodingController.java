@@ -17,13 +17,13 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
-@RequestMapping("/geocoding")
+@RequestMapping("/v1/geocoding")
 @Tag(name = "Geocoding", description = """
         Recherche / autocompletion d'adresses (Base Adresse Nationale), de voies, de communes et de points \
         d'interet (OpenStreetMap : commerces, services publics, gares, sites touristiques...) via des index Lucene \
         locaux. Tolerant aux accents, aux apostrophes, aux abreviations (`st`, `bd`, `av`...), aux mots vides et aux \
         fautes de frappe ; le dernier mot saisi est complete pour l'autocompletion. Necessite l'index des adresses \
-        charge (voir GET /geocoding/status), sinon 503. Les points d'interet sont facultatifs : tant que leur index \
+        charge (voir GET /v1/geocoding/status), sinon 503. Les points d'interet sont facultatifs : tant que leur index \
         n'est pas charge, la recherche fonctionne sans eux.""")
 public class GeocodingController {
 

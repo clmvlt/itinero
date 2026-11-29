@@ -51,13 +51,9 @@ public record OptimizeRequest(
                 example = "3600", defaultValue = "3600", nullable = true, minimum = "0")
         @Min(0) Integer maxWaitingSeconds,
 
-        @Schema(description = "[Deprecie : preferer geometryFormat] Inclure la geometrie de chaque segment. "
-                + "Ignore si geometryFormat est fourni. true -> POINTS, false -> NONE.",
-                example = "true", nullable = true)
-        Boolean includeGeometry,
-
-        @Schema(description = "Format de la geometrie de chaque segment : POINTS (defaut), POLYLINE (compact, "
-                + "recommande pour les longues tournees) ou NONE.",
+        @Schema(description = "Format de la geometrie (tournee complete et segments) : POINTS (defaut), POLYLINE "
+                + "(compact, recommande pour les longues tournees) ou NONE (aucune geometrie, reponse plus legere). "
+                + "(v0 : `includeGeometry`, supprime.)",
                 defaultValue = "POINTS", nullable = true)
         GeometryFormat geometryFormat,
 
@@ -69,7 +65,8 @@ public record OptimizeRequest(
                 + "plus long est applique : valeur de ce champ, sinon defaut serveur "
                 + "`app.optimization.shipments.default-solving-seconds` (5 s), plafonne SILENCIEUSEMENT a "
                 + "`app.optimization.shipments.max-solving-seconds` (60 s). La requete HTTP dure alors au moins ce "
-                + "temps. La valeur reellement appliquee est renvoyee dans `solvingTimeSeconds`.",
+                + "temps. La valeur reellement appliquee est renvoyee dans `solvingBudgetSeconds`, le temps mesure dans "
+                + "`solvingDurationMillis`.",
                 example = "5", nullable = true, minimum = "1")
         @Min(1) Integer maxSolvingSeconds,
 
@@ -107,12 +104,6 @@ public record OptimizeRequest(
     }
 
     public GeometryFormat resolvedGeometryFormat() {
-        if (geometryFormat != null) {
-            return geometryFormat;
-        }
-        if (includeGeometry != null) {
-            return includeGeometry ? GeometryFormat.POINTS : GeometryFormat.NONE;
-        }
-        return GeometryFormat.POINTS;
+        return geometryFormat != null ? geometryFormat : GeometryFormat.POINTS;
     }
 }

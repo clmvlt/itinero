@@ -71,18 +71,22 @@ spring-org est une API REST 100 % locale (aucune dépendance externe à l'exécu
 URL de base (production) : https://ors.stack.bzh
   (en local : http://localhost:8080)
 
-Toutes les requêtes/réponses sont en JSON (Content-Type: application/json), SAUF /geocoding/search qui prend ses paramètres en query string. Les coordonnées sont toujours en WGS84 (degrés décimaux) : lat ∈ [-90,90], lon ∈ [-180,180].
+VERSION DU CONTRAT : v1. Toutes les routes métier sont préfixées par /v1 (/v1/routing, /v1/optimization, /v1/geocoding) ; /status, /actuator, /swagger-ui.html et /v3/api-docs restent à la racine.
+
+Toutes les requêtes/réponses sont en JSON (Content-Type: application/json), SAUF /v1/geocoding/search qui prend ses paramètres en query string. Les coordonnées sont toujours en WGS84 (degrés décimaux) : lat ∈ [-90,90], lon ∈ [-180,180].
 
 CONVENTIONS D'ERREUR (transverses à tous les endpoints) :
   - 200 : succès.
   - 400 : requête invalide (validation des champs, coordonnées hors bornes, valeur non numérique). Corps = ProblemDetail (RFC 7807), media type application/problem+json.
-  - 422 : /routing/route et /routing/matrix (et /optimization si deux points retenus n'ont aucune liaison) : requête correcte mais sans solution (point en mer, hors zone couverte, aucune route). Inutile de réessayer : corriger les points.
+  - 422 : /v1/routing/route et /v1/routing/matrix (et /v1/optimization si deux points retenus n'ont aucune liaison) : requête correcte mais sans solution (point en mer, hors zone couverte, aucune route). Inutile de réessayer : corriger les points.
+  - 429 : trop de calculs lourds simultanés (/v1/routing/matrix, /v1/optimization/*, 4 en parallèle par défaut). En-tête Retry-After (secondes) : réessayer après ce délai.
+  - 500 : erreur interne imprévue (détail côté serveur uniquement).
   - 503 : sous-système indisponible (ses données ne sont pas encore chargées, ou en cours de (re)construction). Corps = ProblemDetail.
   Un client robuste DOIT gérer le 503 : interroger le ./status de la brique avant d'appeler, et/ou réessayer plus tard.
 
 DÉMARRAGE / DISPONIBILITÉ :
   Chaque brique se charge de façon asynchrone au démarrage du serveur (téléchargement + construction des index/graphe, potentiellement plusieurs minutes au tout premier lancement). Tant qu'une brique n'est pas prête, ses endpoints renvoient 503. Vérifier la disponibilité via les endpoints status (voir plus bas).
-  Les données sont mises à jour automatiquement (au démarrage si une version plus récente est publiée par la source, et chaque dimanche à 8h Europe/Paris). Pendant la reconstruction du graphe routier (plusieurs dizaines de minutes), /routing et /optimization renvoient 503 ; le geocoding reste disponible pendant la reconstruction de ses index. GET /status expose la dernière mise à jour et la prochaine planifiée (objet dataUpdate).
+  Les données sont mises à jour automatiquement (au démarrage si une version plus récente est publiée par la source, et chaque dimanche à 8h Europe/Paris). Pendant la reconstruction du graphe routier (plusieurs dizaines de minutes), /v1/routing et /v1/optimization renvoient 503 ; le geocoding reste disponible pendant la reconstruction de ses index. GET /status expose la dernière mise à jour et la prochaine planifiée (objet dataUpdate).
 
 ====================================================================
 TYPES PARTAGÉS
@@ -98,19 +102,19 @@ GeometryFormat (enum, tolérant à la casse) :
   "NONE"     — aucune géométrie (réponse la plus légère).
 
 ====================================================================
-1) ROUTING  — préfixe /routing
+1) ROUTING  — préfixe /v1/routing
 ====================================================================
 
---- GET /routing/status ---
+--- GET /v1/routing/status ---
 But : savoir si le graphe routier est chargé. À interroger avant tout appel de routing.
 Réponse 200 : { "ready": boolean, "profile": string }   // ex : { "ready": true, "profile": "car" }
 Si ready=false → les autres endpoints routing renvoient 503.
 
---- POST /routing/route ---
+--- POST /v1/routing/route ---
 But : calculer un itinéraire routier. DEUX modes mutuellement exclusifs :
   • Point à point        : fournir `from` et `to`.
   • Multi-points ordonné : fournir `points` (>= 2 éléments). L'itinéraire passe par TOUS les points
-    DANS L'ORDRE FOURNI (aucune réoptimisation — pour réordonner, utiliser /optimization/optimize).
+    DANS L'ORDRE FOURNI (aucune réoptimisation — pour réordonner, utiliser /v1/optimization/optimize).
     Les tronçons consécutifs sont concaténés en une trace continue (sans doublon aux jonctions).
 Si `points` est présent (>=2), il PRIME sur `from`/`to`.
 
@@ -134,22 +138,23 @@ Réponse 200 (RouteResponse) :
 À RETENIR : `geometryPolyline` est TOUJOURS rempli sauf en NONE (donc présent même en POINTS).
 Codes : 200 ok ; 400 corps invalide / coordonnées invalides ; 503 moteur indisponible.
 
---- POST /routing/matrix ---
-But : matrice N×N des temps de trajet (secondes) entre tous les points fournis.
+--- POST /v1/routing/matrix ---
+But : matrices N×N des temps de trajet (secondes) ET des distances routières (mètres) entre tous les points fournis.
 Corps (MatrixRequest) :
   { "points": [Coordinate, ...] }      // au moins 1 point (REQUIS, non vide). L'ordre est conservé.
 Réponse 200 (MatrixResponse) :
   {
     "size": integer,                       // N
-    "durationsSeconds": [[integer,...], ...]   // durationsSeconds[i][j] = temps i -> j, en secondes.
-  }                                            // Peut être ASYMÉTRIQUE (sens uniques). Diagonale = 0.
-Codes : 200 ok ; 400 liste vide/invalide ; 503 moteur indisponible.
+    "durationSeconds": [[integer,...], ...],  // durationSeconds[i][j] = temps i -> j, en secondes.
+    "distanceMeters": [[number,...], ...]     // distanceMeters[i][j] = distance du même itinéraire, en mètres (au décimètre).
+  }                                            // Peuvent être ASYMÉTRIQUES (sens uniques). Diagonale = 0.
+Codes : 200 ok ; 400 liste vide/invalide ou trop de points ; 422 point sans route ; 429 trop de matrices simultanées ; 503 moteur indisponible.
 
 ====================================================================
-2) OPTIMISATION  — préfixe /optimization
+2) OPTIMISATION  — préfixe /v1/optimization
 ====================================================================
 
---- POST /optimization/optimize ---
+--- POST /v1/optimization/optimize ---
 But : optimiser l'ordre de passage d'une liste de points depuis/vers un dépôt commun (VRP/TSP/VRPTW),
 en minimisant le temps de conduite total (+ attentes), sous contrainte de capacité optionnelle et de
 FENÊTRES HORAIRES optionnelles par point (ex : pharmacie à livrer entre 21h et 23h).
@@ -168,10 +173,9 @@ Corps (OptimizeRequest) :
                                            // null = défaut serveur (3600 s = 1 h) ; 0 = désactivé (attente illimitée).
                                            // Au-delà → l'arrêt « ne correspond pas au créneau » (contrainte dure, cf. ci-dessous).
     "geometryFormat": "POINTS"|"POLYLINE"|"NONE",      // défaut POINTS
-    "includeGeometry": boolean | null,     // DÉPRÉCIÉ — préférer geometryFormat. true->POINTS, false->NONE. Ignoré si geometryFormat fourni.
     "maxSolvingSeconds": integer | null,   // temps de résolution (s), ≥ 1. SANS EFFET sur une tournée classique
                                            // (terminaison globale 1 s). Utile seulement avec des shipments :
-                                           // null → défaut serveur 5 s, plafonné à 60 s. Renvoyé dans solvingTimeSeconds.
+                                           // null → défaut serveur 5 s, plafonné à 60 s. Renvoyé dans solvingBudgetSeconds.
     "visits": [ VisitDto, ... ] | null,    // arrêts INDÉPENDANTS, ordonnés librement par le solveur
     "shipments": [ ShipmentDto, ... ] | null  // MISSIONS APPAIRÉES (cf. plus bas). Mélangeable avec visits.
   }
@@ -239,11 +243,11 @@ FENÊTRES HORAIRES (VRPTW) :
 
 CAS D'USAGE :
   • 1 véhicule, capacité illimitée → simple optimisation d'ordre (TSP). Omettre vehicleCapacity et demand.
-    L'ordre optimal de passage = routes[0].stops[].visitId dans l'ordre du tableau.
+    L'ordre optimal de passage = routes[0].stops[].id dans l'ordre du tableau.
   • N véhicules + vehicleCapacity + demand → répartition capacitaire (CVRP).
   Note : avec capacité illimitée et plusieurs véhicules, le solveur tend à n'en utiliser qu'un seul
   (chaque véhicule ajoute un aller-retour au dépôt). Pour répartir N points en K tournées équilibrées,
-  utiliser POST /optimization/dispatch (ci-dessous).
+  utiliser POST /v1/optimization/dispatch (ci-dessous).
 
 TOLÉRANCE AUX POINTS NON RATTACHABLES (important) :
   Avant l'optimisation, chaque point est testé contre le réseau routier. Une VISITE non rattachable
@@ -257,9 +261,13 @@ TOLÉRANCE AUX POINTS NON RATTACHABLES (important) :
 Réponse 200 (OptimizeResponse) :
   {
     "score": string,                    // score Timefold "<dur>hard/<soft>soft" ; "0hard" = contraintes dures OK ; soft = conduite + attente
-    "feasible": boolean,                // true = capacités ET fenêtres horaires toutes respectées (ni retard, ni attente > maxWaitingSeconds). false → voir timeWindowViolations / stops[].timeWindowStatus
+    "feasible": boolean,                // true = capacités, fenêtres horaires (ni retard, ni attente > maxWaitingSeconds) et missions toutes respectées. false → voir les compteurs ci-dessous
     "timeWindowViolations": integer,    // nb d'arrêts avec timeWindowStatus ≠ OK (LATE ou WAITING_TOO_LONG) ; 0 si OK ou sans fenêtres
+    "pairingViolations": integer,       // missions cassées (extrémités séparées ou enlèvement avant chargement). 0 attendu.
+    "capacityViolations": integer,      // tournées dont totalDemand > vehicleCapacity. 0 attendu (toujours 0 sans vehicleCapacity).
     "maxWaitingSeconds": integer | null,// limite d'attente effectivement appliquée (requête ou défaut serveur) ; null = aucune limite
+    "solvingBudgetSeconds": integer | null, // budget alloué au solveur ; null = terminaison globale (1 s)
+    "solvingDurationMillis": integer,   // temps de résolution réellement mesuré (ms), hors matrice
     "totalDrivingTimeSeconds": integer, // temps de conduite total, tous véhicules
     "totalDistanceMeters": number,      // distance totale, tous véhicules
     "routes": [ RouteDto, ... ],        // une entrée par véhicule
@@ -287,7 +295,7 @@ RouteDto (tournée d'un véhicule, dépôt -> arrêts -> dépôt) :
 
 StopDto (un arrêt) :
   {
-    "visitId": string,
+    "id": string,
     "name": string,
     "lat": number, "lon": number,
     "legFromPrevious": LegDto,          // segment depuis le point précédent (ou le dépôt) vers cet arrêt
@@ -313,14 +321,13 @@ LegDto (un segment routier) :
     "distanceMeters": number,
     "durationSeconds": integer,
     "geometry": [[lat,lon], ...] | null,   // non nul UNIQUEMENT si POINTS
-    "geometryPolyline": string | null      // non nul UNIQUEMENT si POLYLINE
+    "geometryPolyline": string | null      // renseigné pour POINTS ET POLYLINE ; null UNIQUEMENT si NONE
   }
-  NB : sur un LegDto (par segment), geometry suit POINTS et geometryPolyline suit POLYLINE
-  (contrairement aux champs au niveau RouteDto/RouteResponse où la polyline est remplie aussi en POINTS).
+  Même règle partout (RouteResponse, RouteDto, LegDto) : geometry suit POINTS, geometryPolyline est rempli sauf en NONE.
 
 SkippedVisitDto (visite écartée) :
   {
-    "visitId": string,                  // id fourni ou auto-généré "v<index>"
+    "id": string,                       // id fourni ou auto-généré "v<index>", "s<index>-pickup"…
     "name": string | null,
     "lat": number, "lon": number,       // coordonnées fournies
     "reason": "UNROUTABLE" | "TOO_FAR" | "PAIRED_POINT_SKIPPED",
@@ -331,16 +338,12 @@ SkippedVisitDto (visite écartée) :
     "stopType": "PICKUP"|"DELIVERY"|null
   }
 
-La réponse porte aussi :
-  "pairingViolations": integer,   // missions cassées (extrémités séparées ou enlèvement avant chargement). 0 attendu.
-  "solvingTimeSeconds": integer | null  // budget réellement alloué ; null = terminaison globale (1 s)
-
-Codes : 200 (vérifier feasible + pairingViolations + skippedVisits) ; 400 dépôt manquant/non rattachable,
+Codes : 200 (vérifier feasible + skippedVisits) ; 429 trop de résolutions simultanées (Retry-After) ; 400 dépôt manquant/non rattachable,
 requête sans aucun point (visits ET shipments vides), mission sans pickup ni delivery, identifiant dupliqué
 (requête avec shipments), timeWindowStart > timeWindowEnd, maxWaitingSeconds négatif ou maxSolvingSeconds < 1 ;
 503 routing indisponible.
 
---- POST /optimization/dispatch ---
+--- POST /v1/optimization/dispatch ---
 But : RÉPARTIR automatiquement une liste de points (typiquement 20 à 300, ex : 100) en K tournées
 (vehicleCount, ex : 5) ÉQUILIBRÉES EN DURÉE, puis ordonner chaque tournée. L'API décide elle-même quel point
 va dans quelle tournée : aucune capacité ni demand n'est nécessaire.
@@ -366,7 +369,7 @@ Corps (DispatchRequest) :
                                            // (3600) ; 0 = illimitée. Même sémantique que /optimize.
     "maxSolvingSeconds": integer | null,   // temps de RÉSOLUTION alloué au solveur (s), ≥ 1. null = défaut serveur (10 s).
                                            // Plafonné SILENCIEUSEMENT au maximum serveur (60 s) ; la valeur appliquée est renvoyée
-                                           // dans solvingTimeSeconds. La requête HTTP dure AU MOINS ce temps + le calcul de la
+                                           // dans solvingBudgetSeconds. La requête HTTP dure AU MOINS ce temps + le calcul de la
                                            // matrice → prévoir un timeout client ≥ 90 s. 100 points / 5 tournées : 10 s correct,
                                            // 20-30 s très bon.
     "geometryFormat": "POINTS"|"POLYLINE"|"NONE",  // défaut POINTS ; POLYLINE recommandé (≈ 100 segments à tracer)
@@ -375,7 +378,6 @@ Corps (DispatchRequest) :
     "shipments": [ ShipmentDto, ... ] | null  // MÊME ShipmentDto que /optimize (cf. plus haut). Mélangeable avec visits.
   }
   Au moins un élément au total entre visits et shipments, sinon 400.
-  Pas de champ includeGeometry sur cette route (utiliser geometryFormat).
 
 MISSIONS APPAIRÉES SUR /dispatch :
   Une mission n'est JAMAIS coupée entre deux tournées : ses deux arrêts partent dans la même, chargement
@@ -394,17 +396,20 @@ RÈGLES :
     (stops[] = ordre de passage). Une tournée n'est vide (stops=[]) que s'il y a moins de points valides que de
     véhicules.
   • Si TOUTES les visites sont écartées → 200, routes=[], usedVehicleCount=0, balance à zéro.
-  • Le solveur occupe un thread pendant toute la résolution : les appels simultanés au-delà du parallélisme
-    configuré sont mis en file d'attente (la réponse arrive plus tard, pas d'erreur).
+  • Le solveur occupe un thread pendant toute la résolution : au-delà de 4 résolutions simultanées
+    (/optimize et /dispatch confondus, réglable côté serveur), l'API répond 429 avec Retry-After.
 
 Réponse 200 (DispatchResponse) :
   {
     "score": string,                    // "<dur>hard/<soft>soft" ; 0hard = contraintes dures OK. Le soft (somme des carrés, s²)
                                         // n'est comparable qu'entre deux résolutions du MÊME problème.
-    "feasible": boolean,                // true = fenêtres horaires, attente max et capacité (si fournie) toutes respectées
+    "feasible": boolean,                // true = fenêtres horaires, attente max, capacité (si fournie) et missions toutes respectées
     "timeWindowViolations": integer,    // nb d'arrêts avec timeWindowStatus ≠ OK
+    "pairingViolations": integer,       // missions cassées ; 0 attendu
+    "capacityViolations": integer,      // tournées au-delà de vehicleCapacity ; 0 attendu
     "maxWaitingSeconds": integer | null,// limite d'attente appliquée ; null = aucune
-    "solvingTimeSeconds": integer,      // budget de résolution RÉELLEMENT appliqué (requête plafonnée, ou défaut serveur)
+    "solvingBudgetSeconds": integer,    // budget de résolution appliqué (requête plafonnée, ou défaut serveur)
+    "solvingDurationMillis": integer,   // temps de résolution mesuré (ms)
     "vehicleCount": integer,            // nombre de tournées demandé = routes.length
     "usedVehicleCount": integer,        // tournées avec au moins 1 arrêt
     "totalDrivingTimeSeconds": integer, // conduite cumulée, toutes tournées
@@ -429,21 +434,21 @@ Exemple : 100 points, 5 tournées, 20 s de résolution, polylignes :
   → pour chaque i : routes[i].stops = ordre de passage de la tournée i, routes[i].durationSeconds = sa durée,
     routes[i].geometryPolyline = son tracé ; balance.spreadSeconds = écart entre la plus longue et la plus courte.
 
-Codes : 200 (vérifier feasible + pairingViolations + skippedVisits) ; 400 dépôt manquant/non rattachable,
+Codes : 200 (vérifier feasible + skippedVisits) ; 429 trop de résolutions simultanées (Retry-After) ; 400 dépôt manquant/non rattachable,
 vehicleCount absent ou < 1, requête sans aucun point (visits ET shipments vides), mission sans pickup ni delivery,
 identifiant dupliqué, coordonnées hors bornes, plus de 1000 véhicules ou de points, timeWindowStart > timeWindowEnd, maxWaitingSeconds < 0 ou
 maxSolvingSeconds < 1 ; 503 routing indisponible.
 
 ====================================================================
-3) GEOCODING  — préfixe /geocoding
+3) GEOCODING  — préfixe /v1/geocoding
 ====================================================================
 
---- GET /geocoding/status ---
+--- GET /v1/geocoding/status ---
 Réponse 200 : { "ready": boolean, "poiReady": boolean, "addressCount": integer, "poiCount": integer }
   ready=false → /search renvoie 503. poiReady=false → /search répond, mais sans résultats de type "poi"
   (index en construction, fichier OSM absent ou fonction désactivée).
 
---- GET /geocoding/search ---
+--- GET /v1/geocoding/search ---
 But : recherche / autocomplétion plein texte (style GPS) d'adresses, de voies, de communes et de POINTS D'INTÉRÊT
 (commerces, enseignes, services publics, gares, sites touristiques…), avec coordonnées GPS.
 Paramètres de query :
@@ -499,11 +504,11 @@ Réponse 200 : tableau (éventuellement vide), trié par pertinence, de AddressR
 Codes : 200 (liste, possiblement vide) ; 400 (paramètres invalides) ; 503 index des adresses indisponible.
 
 Exemples :
-  GET /geocoding/search?q=rennes
-  GET /geocoding/search?q=rue du bocage&lat=48.11&lon=-1.68
-  GET /geocoding/search?q=12 bis rue de la paix ren&limit=5
-  GET /geocoding/search?q=carrefour rennes
-  GET /geocoding/search?q=boulangerie&lat=48.11&lon=-1.68&types=poi
+  GET /v1/geocoding/search?q=rennes
+  GET /v1/geocoding/search?q=rue du bocage&lat=48.11&lon=-1.68
+  GET /v1/geocoding/search?q=12 bis rue de la paix ren&limit=5
+  GET /v1/geocoding/search?q=carrefour rennes
+  GET /v1/geocoding/search?q=boulangerie&lat=48.11&lon=-1.68&types=poi
 
 ====================================================================
 4) STATUT / SANTÉ
@@ -512,18 +517,19 @@ Exemples :
 Réponse 200 (StatusResponse) : état global de l'API.
   {
     "application": "spring-org",
+    "version": string,               // version de l'API (ex "0.5.0")
     "status": "UP" | "STARTING" | "DEGRADED",
     "uptimeSeconds": integer,
     "startedAtMillis": integer,
     "routingProfile": string,
     "addressCount": integer,         // nb d'adresses numérotées indexées (-1 si indispo)
     "poiCount": integer,             // nb de points d'intérêt indexés (0 si leur index n'est pas chargé)
-    "jvm": { "javaVersion": string, "pid": integer, "cpuCores": integer,
+    "jvm": { "javaVersion": string, "cpuCores": integer,
              "memUsedBytes": integer, "memMaxBytes": integer, "memUsedPercent": integer },
     "components": [ { "name": string, "state": string, "detail": string, "ready": boolean } ],
         // state ∈ WAITING | DOWNLOADING | INITIALIZING | READY | DISABLED | ERROR
     "downloads": [ { "name": string, "downloadedBytes": integer, "totalBytes": integer, "percent": integer, "done": boolean } ],
-    "data": [ { "name": string, "path": string, "present": boolean, "sizeBytes": integer } ],
+    "data": [ { "name": string, "path": string, "present": boolean, "sizeBytes": integer } ],   // path = nom de fichier seul
     "dataUpdate": {                  // mise à jour automatique des données (OSM + BAN)
       "autoDownload": boolean, "updateOnStart": boolean, "cron": string,
       "nextScheduledAtMillis": integer | null,
@@ -538,22 +544,24 @@ Autres endpoints utiles :
   GET /                  → tableau de bord HTML (état en direct).
   GET /swagger-ui.html   → Swagger UI.
   GET /v3/api-docs       → spec OpenAPI JSON (source de vérité du contrat).
+  GET /actuator/health   → 200 si routing ET geocoding sont prêts, 503 sinon (pour un superviseur).
+  GET /actuator/prometheus → métriques.
 
 ====================================================================
 CONSIGNES D'IMPLÉMENTATION
 ====================================================================
 - Configure l'URL de base sur https://ors.stack.bzh (paramétrable pour pointer vers http://localhost:8080 en dev).
-- Envoie/lis du JSON. Gère explicitement 400 et 503 (lire le ProblemDetail : champs `title`, `detail`, `status`).
+- Envoie/lis du JSON. Gère explicitement 400, 429 (attendre Retry-After) et 503 (lire le ProblemDetail : champs `title`, `detail`, `status`).
 - Pour les longs trajets/tournées, demande geometryFormat="POLYLINE" et décode avec @mapbox/polyline
   (précision 5, ordre lat,lon). Pour alléger au maximum, "NONE".
-- Sur /optimization/optimize et /optimization/dispatch, inspecte TOUJOURS skippedVisits ET feasible avant
+- Sur /v1/optimization/optimize et /v1/optimization/dispatch, inspecte TOUJOURS skippedVisits ET feasible avant
   d'afficher les tournées ; renseigne departureTime dès qu'une visite a une fenêtre horaire.
 - Dès qu'une marchandise doit être PRISE quelque part puis DÉPOSÉE ailleurs, utilise shipments (et non deux
   entrées de visits) : c'est le seul moyen de garantir le même véhicule et l'ordre chargement → enlèvement.
   Vérifie pairingViolations == 0, et relie les deux arrêts d'une mission via stops[].shipmentId /
   stops[].stopType. Prévois un timeout plus large : la présence de shipments relève le temps de résolution
   de /optimize (5 s par défaut au lieu d'1 s).
-- Pour répartir beaucoup de points entre plusieurs chauffeurs, utilise /optimization/dispatch (pas /optimize
+- Pour répartir beaucoup de points entre plusieurs chauffeurs, utilise /v1/optimization/dispatch (pas /optimize
   avec vehicleCount > 1). Prévois un timeout HTTP ≥ 90 s et affiche un état « calcul en cours » pendant
   maxSolvingSeconds ; propose 10 s par défaut et 20-30 s pour un meilleur résultat.
 - Avant d'appeler une brique, tu peux vérifier sa disponibilité via son endpoint ./status (ready=true).
