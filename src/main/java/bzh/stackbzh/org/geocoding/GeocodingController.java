@@ -83,7 +83,7 @@ public class GeocodingController {
                     **Ecriture tolerante** — casse, accents, ligatures, apostrophes et tirets sont ignores ; les mots \
                     vides (`de`, `la`, `du`...) ne sont pas exiges ; les abreviations `st`, `ste`, `av`, `bd`, `pl`, \
                     `rte`, `che`, `imp`, `dr`, `gal`, `mal`, `pdt`, `hop`... valent le mot complet ; les pluriels simples \
-                    sont ignores. Le dernier mot est complete (`rue de la paix ren`).
+                    sont ignores. Le dernier mot est complete (`rue de la paix ren`) des sa 2e lettre : une lettre seule                     tapee apres d'autres mots (`rue de la paix r`) est ignoree, elle ne filtrerait rien.
 
                     **Fautes de frappe** — si un mot est tres rare dans l'index, ses voisins orthographiques sont aussi \
                     cherches (`carefour` trouve `Carrefour`), classes apres les correspondances exactes. Si rien n'est \
@@ -101,6 +101,8 @@ public class GeocodingController {
                     (`boulangerie`, `carrefour`) : sans position, les resultats peuvent etre n'importe ou en France.
 
                     **Effets de bord** : aucun (lecture seule). Une erreur d'index renvoie 500.
+
+                    **Performance** — une requete identique (meme texte a la casse pres, memes `limit`, `lat`, `lon`,                     `types`) est servie depuis un cache en memoire (`app.geocoding.cache-max-results`), vide a chaque                     mise a jour de l'index : la reponse est exactement celle d'un calcul complet.
 
                     Exemples :
                     - `q=rennes` -> la commune de Rennes en tete

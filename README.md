@@ -180,7 +180,10 @@ d'environnement :
 | `APP_POI_ENABLED` | `true` | indexer les points d'intérêt du fichier OSM |
 | `APP_POI_INDEX_DIR` | `data/poi-index` | dossier de l'index des points d'intérêt |
 | `APP_POI_WORKER_THREADS` | `4` | threads de décodage du fichier OSM pendant son indexation |
-| `APP_MAX_MATRIX_POINTS` | `1000` | nombre maximal de points d'une matrice de temps (au-delà : 400) |
+| `APP_MAX_MATRIX_POINTS` | `300` | nombre maximal de points d'une matrice (dépôt compris pour l'optimisation ; au-delà : 400) |
+| `APP_MATRIX_THREADS` | `0` | threads du pool dédié aux matrices (0 = nombre de cœurs) |
+| `APP_UNIMPROVED_SPENT_LIMIT` | `300ms` | arrêt anticipé de `/optimize` sans amélioration pendant ce délai |
+| `APP_GEOCODING_CACHE_MAX_RESULTS` | `100000` | cache des réponses de recherche (nombre total de résultats gardés, ~30 Mo ; 0 = sans cache) |
 | `APP_DISPATCH_SOLVING_SECONDS` | `10` | temps de résolution par défaut de `/dispatch` |
 | `APP_DISPATCH_MAX_SOLVING_SECONDS` | `60` | plafond du temps de résolution de `/dispatch` |
 | `APP_SHIPMENTS_SOLVING_SECONDS` | `5` | temps de résolution de `/optimize` **quand la requête contient des missions appairées** |

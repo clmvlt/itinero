@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
@@ -117,6 +118,65 @@ class RoutingEngineTest {
             assertTrue(worker.get(30, TimeUnit.SECONDS) > 0, "des requetes ont abouti");
         }
         assertTrue(engine.isReady());
+    }
+
+    @Test
+    void matrixMatchesPairwiseRoutingWithContractionHierarchies() {
+        assertMatrixMatchesPairwiseRouting(engine);
+    }
+
+    @Test
+    void matrixMatchesPairwiseRoutingWithoutContractionHierarchies() throws Exception {
+        Path osm = MiniOsm.write(java.nio.file.Files.createDirectories(dir.resolve("noch")));
+        RoutingEngine flexible = new RoutingEngine(osm.toString(), dir.resolve("noch-graph").toString(), "car", false,
+                1000, new StatusRegistry());
+        flexible.initialize();
+        try {
+            assertMatrixMatchesPairwiseRouting(flexible);
+        } finally {
+            flexible.close();
+        }
+    }
+
+    /**
+     * La matrice calculee directement sur le graphe (un rattachement par point, un graphe de requete commun, cases
+     * en parallele) doit donner EXACTEMENT les valeurs du routage case par case qu'elle remplace.
+     */
+    private static void assertMatrixMatchesPairwiseRouting(RoutingEngine routing) {
+        // Points pas exactement sur les intersections : les rattachements tombent au milieu des aretes.
+        List<double[]> points = List.of(MiniOsm.node(0, 0), MiniOsm.node(7, 7), new double[]{48.1012, -1.6893},
+                new double[]{48.1231, -1.6812}, MiniOsm.node(3, 5), MiniOsm.node(3, 5), new double[]{48.1102, -1.6704});
+        ForkJoinPool pool = new ForkJoinPool(3);
+        try {
+            MatrixService.Matrix matrix = routing.matrix(points, pool);
+            for (int i = 0; i < points.size(); i++) {
+                for (int j = 0; j < points.size(); j++) {
+                    double[] a = points.get(i);
+                    double[] b = points.get(j);
+                    if (i == j) {
+                        assertEquals(0, matrix.durations()[i][j]);
+                        continue;
+                    }
+                    RoutingEngine.Leg leg = routing.travel(a[0], a[1], b[0], b[1]);
+                    assertEquals(leg.durationSeconds(), matrix.durations()[i][j], "duree " + i + " -> " + j);
+                    assertEquals(leg.distanceMeters(), matrix.distances()[i][j], 0.01, "distance " + i + " -> " + j);
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void matrixRejectsAPointWithoutRoadAsNoRoute() {
+        ForkJoinPool pool = new ForkJoinPool(2);
+        try {
+            // En plein ocean, loin de la grille : aucun rattachement possible.
+            List<double[]> points = List.of(MiniOsm.node(0, 0), new double[]{10.0, -40.0});
+            assertThrows(RoutingEngine.NoRouteException.class, () -> engine.matrix(points, pool));
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     /** Route en boucle ; seule l'indisponibilite (503) est toleree, toute autre exception fait echouer le test. */

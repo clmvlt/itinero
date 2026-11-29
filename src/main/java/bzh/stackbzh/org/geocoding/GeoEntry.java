@@ -82,10 +82,19 @@ record GeoEntry(GeoKind kind, String name, String houseNumber, String street, St
                 .setCommitOnClose(false));
     }
 
+    /**
+     * Fusionne les segments puis publie l'index. L'index ne sera plus jamais modifie (il est reconstruit, pas mis a
+     * jour) : quelques gros segments au lieu de dizaines raccourcissent chaque recherche (un dictionnaire de termes et
+     * une liste de postings par segment). Cout : une a deux minutes de plus a la construction.
+     */
     static void commit(IndexWriter writer) throws IOException {
+        writer.forceMerge(MERGED_SEGMENTS);
         writer.setLiveCommitData(Map.of(COMMIT_SCHEMA_KEY, SCHEMA_VERSION).entrySet());
         writer.commit();
     }
+
+    /** Segments apres fusion : quelques-uns plutot qu'un seul, pour garder une recherche parallelisable par segment. */
+    static final int MERGED_SEGMENTS = 3;
 
     /** true si le dossier contient un index complet du schema courant. */
     static boolean hasCurrentSchema(Directory directory) throws IOException {

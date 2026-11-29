@@ -4,6 +4,8 @@ import bzh.stackbzh.org.common.Errors;
 import bzh.stackbzh.org.geocoding.dto.AddressResult;
 import bzh.stackbzh.org.status.ComponentState;
 import bzh.stackbzh.org.status.StatusRegistry;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import io.micrometer.core.instrument.Metrics;
 import jakarta.annotation.PreDestroy;
 import org.apache.lucene.index.DirectoryReader;
@@ -19,6 +21,7 @@ import org.apache.lucene.store.FSDirectory;
 import org.apache.lucene.util.IOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -27,6 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -51,9 +55,22 @@ public class AddressSearchService {
     /** Candidats par nature, classes finement ({@link GeoRanker}) : assez pour que proximite et pertinence s'expriment. */
     private static final int MIN_POOL = 200;
     private static final int POOL_PER_RESULT = 20;
+    /**
+     * Plafond des candidats lus par nature. Avant, {@code limit=50} en lisait 1000 par nature, soit 4000 documents
+     * stockes par frappe, pour n'en garder que 50.
+     */
+    private static final int MAX_POOL = 300;
 
-    /** Lecteurs ouverts a un instant donne. Une bascule en publie un nouveau ; l'ancien ferme apres ses recherches. */
-    private record View(MultiReader reader, IndexSearcher searcher, long addressCount, long poiCount, boolean hasPois) {
+    /**
+     * Lecteurs ouverts a un instant donne, et le cache des reponses calculees SUR CES lecteurs. Une bascule en publie
+     * un nouveau, avec un cache vide : aucune reponse d'un ancien index ne peut survivre a une mise a jour.
+     */
+    private record View(MultiReader reader, IndexSearcher searcher, long addressCount, long poiCount, boolean hasPois,
+                        Cache<SearchKey, List<AddressResult>> cache) {
+    }
+
+    /** Une recherche, a l'identique : la casse du texte n'y change rien (GeoText normalise), la position si. */
+    private record SearchKey(String text, int limit, Double lat, Double lon, Set<GeoKind> kinds) {
     }
 
     private final Path banFile;
@@ -64,6 +81,8 @@ public class AddressSearchService {
     private final boolean poiEnabled;
     private final int poiWorkerThreads;
     private final double proximityScaleMeters;
+    /** Nombre maximal de resultats gardes en cache (somme des tailles des reponses) ; 0 = pas de cache. */
+    private final long cacheMaxResults;
     private final StatusRegistry status;
 
     /** Une seule construction ou bascule a la fois ; les recherches ne le prennent jamais. */
@@ -77,6 +96,7 @@ public class AddressSearchService {
     private Directory poiDirectory;
     private volatile View view;
 
+    @Autowired
     public AddressSearchService(
             @Value("${app.geocoding.ban-file}") String banFile,
             @Value("${app.geocoding.index-dir}") String indexDir,
@@ -86,6 +106,7 @@ public class AddressSearchService {
             @Value("${app.geocoding.poi.enabled:true}") boolean poiEnabled,
             @Value("${app.geocoding.poi.index-dir:data/poi-index}") String poiIndexDir,
             @Value("${app.geocoding.poi.worker-threads:4}") int poiWorkerThreads,
+            @Value("${app.geocoding.cache-max-results:100000}") long cacheMaxResults,
             StatusRegistry status) {
         this.banFile = Path.of(banFile);
         this.addressIndexPath = Path.of(indexDir);
@@ -95,7 +116,16 @@ public class AddressSearchService {
         this.poiEnabled = poiEnabled;
         this.poiIndexPath = Path.of(poiIndexDir);
         this.poiWorkerThreads = Math.max(1, poiWorkerThreads);
+        this.cacheMaxResults = Math.max(0, cacheMaxResults);
         this.status = status;
+    }
+
+    /** Constructeur de test : cache par defaut. */
+    public AddressSearchService(String banFile, String indexDir, boolean rebuildOnStart, double proximityScaleMeters,
+                                String osmFile, boolean poiEnabled, String poiIndexDir, int poiWorkerThreads,
+                                StatusRegistry status) {
+        this(banFile, indexDir, rebuildOnStart, proximityScaleMeters, osmFile, poiEnabled, poiIndexDir,
+                poiWorkerThreads, 100_000, status);
     }
 
     // ------------------------------------------------------------------ cycle de vie
@@ -330,11 +360,26 @@ public class AddressSearchService {
             throw e;
         }
         View previous = view;
-        view = new View(reader, searcher, addresses, pois, hasPois);
+        view = new View(reader, searcher, addresses, pois, hasPois, newCache());
         log.info("Index de recherche en service : {} adresses, {} POI.", addresses, pois);
         if (previous != null) {
             previous.reader().decRef();
         }
+    }
+
+    /**
+     * Cache des reponses, borne par le nombre total de resultats gardes (~300 octets chacun : 100 000 = ~30 Mo).
+     * L'autocompletion repete les memes debuts de frappe ("r", "re", "ren"...) d'un utilisateur a l'autre, et ce sont
+     * justement les requetes les plus couteuses (prefixes courts, milliers de candidats).
+     */
+    private Cache<SearchKey, List<AddressResult>> newCache() {
+        if (cacheMaxResults == 0) {
+            return null;
+        }
+        return Caffeine.newBuilder()
+                .maximumWeight(cacheMaxResults)
+                .weigher((SearchKey key, List<AddressResult> results) -> results.size() + 1)
+                .build();
     }
 
     /** Prend une reference sur le lecteur courant : une bascule pendant la recherche ne doit pas le fermer. */
@@ -379,31 +424,54 @@ public class AddressSearchService {
                     "Recherche d'adresse indisponible : CSV BAN manquant ou index non construit (voir data/README.md).");
         }
         try {
-            GeoQuery query = GeoQuery.parse(text);
-            if (query.isEmpty() || kinds.isEmpty()) {
-                return List.of();
-            }
-            int pool = Math.max(MIN_POOL, limit * POOL_PER_RESULT);
-            Set<GeoKind> searched = query.searchableKinds(kinds);
-            int luceneSearches = 0;
-            try {
-                for (GeoQuery.Tier tier : query.tiers(current.reader(), kinds)) {
-                    List<ScoreDoc> hits = collectByKind(current.searcher(), tier.query(), searched, pool, lat, lon);
-                    luceneSearches += searched.size();
-                    if (!hits.isEmpty()) {
-                        GeoRanker ranker = new GeoRanker(query, tier.everyWordMatched());
-                        return rank(current.searcher(), hits, ranker, limit, lat, lon);
-                    }
+            Cache<SearchKey, List<AddressResult>> cache = current.cache();
+            SearchKey key = new SearchKey(text.strip().toLowerCase(Locale.ROOT), limit, lat, lon,
+                    kinds.isEmpty() ? Set.of() : EnumSet.copyOf(kinds));
+            if (cache != null) {
+                List<AddressResult> cached = cache.getIfPresent(key);
+                if (cached != null) {
+                    Metrics.counter("itinero.geocoding.cache", "result", "hit").increment();
+                    return cached;
                 }
-                return List.of();
-            } finally {
-                // Recherches Lucene par appel (paliers x natures) : l'indicateur du cout d'une frappe, cf. lot perf.
-                Metrics.summary("itinero.geocoding.lucene.searches").record(luceneSearches);
+                Metrics.counter("itinero.geocoding.cache", "result", "miss").increment();
             }
+            List<AddressResult> results = List.copyOf(compute(current, text, limit, lat, lon, kinds));
+            if (cache != null) {
+                cache.put(key, results);
+            }
+            return results;
         } catch (IOException e) {
             throw new IllegalStateException("Erreur lors de la recherche d'adresse", e);
         } finally {
             release(current);
+        }
+    }
+
+    private List<AddressResult> compute(View current, String text, int limit, Double lat, Double lon,
+                                        Set<GeoKind> kinds) throws IOException {
+        GeoQuery query = GeoQuery.parse(text);
+        if (query.isEmpty() || kinds.isEmpty()) {
+            return List.of();
+        }
+        int pool = Math.min(MAX_POOL, Math.max(MIN_POOL, limit * POOL_PER_RESULT));
+        Set<GeoKind> searched = query.searchableKinds(kinds);
+        int luceneSearches = 0;
+        try {
+            for (GeoQuery.Tier tier : query.tiers(current.reader(), kinds)) {
+                // Reecriture UNE fois par palier : l'enumeration des termes proches (FuzzyQuery) etait refaite pour
+                // chaque nature de resultat, soit jusqu'a 4 fois par palier.
+                Query rewritten = current.searcher().rewrite(tier.query());
+                List<ScoreDoc> hits = collectByKind(current.searcher(), rewritten, searched, pool, lat, lon);
+                luceneSearches += searched.size();
+                if (!hits.isEmpty()) {
+                    GeoRanker ranker = new GeoRanker(query, tier.everyWordMatched());
+                    return rank(current.searcher(), hits, ranker, limit, lat, lon);
+                }
+            }
+            return List.of();
+        } finally {
+            // Recherches Lucene par appel (paliers x natures) : l'indicateur du cout d'une frappe, cf. lot perf.
+            Metrics.summary("itinero.geocoding.lucene.searches").record(luceneSearches);
         }
     }
 
@@ -489,7 +557,7 @@ public class AddressSearchService {
      * d'avancement ({@link #unlessClosing}). {@code commitOnClose=false} garantit qu'aucun index partiel n'est publie.
      */
     @PreDestroy
-    void close() throws IOException {
+    public void close() throws IOException {
         closing = true;
         View current = view;
         view = null;

@@ -60,10 +60,13 @@ app:
     # proche. Au-dela, le point est ECARTE de l'optimisation (statut TOO_FAR) au lieu
     # d'etre rattache a une route lointaine. 0 = desactive (tout point routable accepte).
     max-snap-distance-meters: ${APP_MAX_SNAP_DISTANCE:1000}
-    # Nombre maximal de points d'une matrice de temps (/routing/matrix, /optimization/*). Cout
-    # quadratique : 1000 points = 1 million de routages. Au-dela : 400.
-    max-matrix-points: ${APP_MAX_MATRIX_POINTS:1000}
-    # Matrices (POST /routing/matrix) calculees en meme temps. Au-dela : 429 + Retry-After, sans attendre.
+    # Nombre maximal de points d'une matrice de temps (/v1/routing/matrix, /v1/optimization/*, depot
+    # compris). Cout quadratique : 300 points = 90 000 routages, 1000 = un million (trop pour une requete
+    # synchrone). Au-dela : 400.
+    max-matrix-points: ${APP_MAX_MATRIX_POINTS:300}
+    # Threads du pool DEDIE aux matrices (0 = nombre de coeurs). Partage par toutes les matrices en cours.
+    matrix-threads: ${APP_MATRIX_THREADS:0}
+    # Matrices (POST /v1/routing/matrix) calculees en meme temps. Au-dela : 429 + Retry-After, sans attendre.
     # 0 = illimite.
     max-concurrent-matrices: ${APP_MAX_CONCURRENT_MATRICES:4}
   optimization:
@@ -113,6 +116,9 @@ app:
     # finalScore = scoreTexte * scale / (scale + distance). A `scale` metres, le score est divise
     # par 2 ; au-dela il decroit doucement. Plus la valeur est petite, plus la proximite domine.
     proximity-scale-meters: ${APP_GEOCODING_PROXIMITY_SCALE:10000}
+    # Cache des reponses de /v1/geocoding/search, en nombre total de resultats gardes (~300 octets
+    # chacun : 100 000 = ~30 Mo). Vide a chaque bascule d'index. 0 = pas de cache.
+    cache-max-results: ${APP_GEOCODING_CACHE_MAX_RESULTS:100000}
     # Points d'interet (commerces, services, gares...) extraits de l'extrait OSM (app.routing.osm-file) :
     # aucun telechargement supplementaire. Index reconstruit a chaque mise a jour du fichier OSM.
     poi:
@@ -135,6 +141,10 @@ timefold:
   solver:
     termination:
       spent-limit: 1s
+      # Arret anticipe : sans amelioration pendant ce delai, /v1/optimization/optimize s'arrete avant
+      # sa seconde (3 points convergent en quelques millisecondes). Les jobs a budget surcharge
+      # (missions, /dispatch) utilisent 20 % de leur budget, au moins 2 s (OptimizationService).
+      unimproved-spent-limit: ${APP_UNIMPROVED_SPENT_LIMIT:300ms}
 
 # ---------------------------------------------------------------------------
 # Exploitation (Spring Boot Actuator)

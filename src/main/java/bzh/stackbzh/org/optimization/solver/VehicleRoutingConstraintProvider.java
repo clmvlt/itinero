@@ -2,11 +2,14 @@ package bzh.stackbzh.org.optimization.solver;
 
 import ai.timefold.solver.core.api.score.HardSoftScore;
 import ai.timefold.solver.core.api.score.stream.Constraint;
+import ai.timefold.solver.core.api.score.stream.ConstraintCollectors;
 import ai.timefold.solver.core.api.score.stream.ConstraintFactory;
 import ai.timefold.solver.core.api.score.stream.ConstraintProvider;
 import ai.timefold.solver.core.api.score.stream.Joiners;
 import bzh.stackbzh.org.optimization.domain.Vehicle;
 import bzh.stackbzh.org.optimization.domain.Visit;
+
+import java.util.function.ToLongFunction;
 
 /**
  * Contraintes du VRP :
@@ -71,11 +74,19 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
         };
     }
 
+    /**
+     * Formulation INCREMENTALE : la somme des demandes est tenue a jour par Timefold ({@code groupBy}), seules les
+     * visites deplacees la modifient. Avant, chaque mouvement reparcourait toute la tournee
+     * ({@code Vehicle.getTotalDemand()}, O(n)). Les visites sans demande ne sont pas groupees : un vehicule sans
+     * demande positive ne peut pas depasser une capacite >= 0.
+     */
     Constraint vehicleCapacity(ConstraintFactory factory) {
-        return factory.forEach(Vehicle.class)
-                .filter(vehicle -> vehicle.getTotalDemand() > vehicle.getCapacity())
+        return factory.forEach(Visit.class)
+                .filter(visit -> visit.getVehicle() != null && visit.getDemand() > 0)
+                .groupBy(Visit::getVehicle, ConstraintCollectors.sum((ToLongFunction<Visit>) visit -> visit.getDemand()))
+                .filter((vehicle, demand) -> demand > vehicle.getCapacity())
                 .penalize(HardSoftScore.ONE_HARD,
-                        vehicle -> (vehicle.getTotalDemand() - vehicle.getCapacity()) * CAPACITY_PENALTY_SECONDS)
+                        (vehicle, demand) -> (demand - vehicle.getCapacity()) * CAPACITY_PENALTY_SECONDS)
                 .asConstraint("Capacite vehicule depassee");
     }
 
@@ -132,10 +143,18 @@ public class VehicleRoutingConstraintProvider implements ConstraintProvider {
                 .asConstraint("Enlevement avant le chargement");
     }
 
+    /**
+     * Formulation INCREMENTALE, visite par visite : trajet depuis l'element precedent, plus le retour au depot pour
+     * la derniere visite d'une tournee. {@code previousVisit} et {@code nextVisit} etant des variables fantomes, un
+     * mouvement ne reevalue que les visites dont le voisinage change. Avant, chaque mouvement recalculait toute la
+     * tournee ({@code Vehicle.getTotalDrivingTimeSeconds()}, O(n)). Meme total.
+     */
     Constraint minimizeDrivingTime(ConstraintFactory factory) {
-        return factory.forEach(Vehicle.class)
-                .penalize(HardSoftScore.ONE_SOFT,
-                        Vehicle::getTotalDrivingTimeSeconds)
+        return factory.forEach(Visit.class)
+                .filter(visit -> visit.getVehicle() != null)
+                .penalize(HardSoftScore.ONE_SOFT, visit -> visit.getDrivingTimeFromPreviousSeconds()
+                        + (visit.getNextVisit() == null
+                        ? visit.getLocation().getDrivingTimeTo(visit.getVehicle().getHomeLocation()) : 0))
                 .asConstraint("Minimiser le temps de conduite");
     }
 

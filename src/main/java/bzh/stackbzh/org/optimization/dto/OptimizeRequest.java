@@ -74,7 +74,8 @@ public record OptimizeRequest(
                 + "ordonner comme il veut. Chaque point peut porter une duree de service et une fenetre horaire "
                 + "optionnelles. Peut etre vide (ou absent) si `shipments` est fourni, mais la requete doit "
                 + "contenir AU MOINS un point ou une mission. 1000 points au plus (visites + "
-                + "extremites de missions, depot compris dans le plafond de matrice `app.routing.max-matrix-points`).",
+                + "extremites de missions) ; plus le depot, le tout limite par le plafond de matrice `app.routing.max-matrix-points` "
+                + "(300 par defaut : au-dela, 400).",
                 nullable = true)
         @Size(max = 1000) List<@Valid VisitDto> visits,
 

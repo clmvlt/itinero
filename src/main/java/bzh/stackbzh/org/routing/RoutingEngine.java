@@ -10,12 +10,19 @@ import com.graphhopper.GraphHopper;
 import com.graphhopper.ResponsePath;
 import com.graphhopper.config.CHProfile;
 import com.graphhopper.config.Profile;
+import com.graphhopper.routing.AlgorithmOptions;
+import com.graphhopper.routing.RoutingAlgorithm;
+import com.graphhopper.routing.RoutingAlgorithmFactorySimple;
+import com.graphhopper.routing.ch.CHRoutingAlgorithmFactory;
 import com.graphhopper.routing.ev.BooleanEncodedValue;
 import com.graphhopper.routing.ev.Subnetwork;
+import com.graphhopper.routing.querygraph.QueryGraph;
 import com.graphhopper.routing.util.DefaultSnapFilter;
 import com.graphhopper.routing.util.EdgeFilter;
+import com.graphhopper.routing.util.TraversalMode;
 import com.graphhopper.routing.weighting.Weighting;
 import com.graphhopper.storage.BaseGraph;
+import com.graphhopper.storage.RoutingCHGraph;
 import com.graphhopper.storage.index.Snap;
 import com.graphhopper.util.CustomModel;
 import com.graphhopper.util.GHUtility;
@@ -38,10 +45,14 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -211,6 +222,92 @@ public class RoutingEngine {
         return new Leg(path.getDistance(), path.getTime() / 1000L, new double[0][]);
     }
 
+    /**
+     * Matrices N x N des durees (s) et distances (m), calculees directement sur le graphe.
+     *
+     * <p>Avant, chaque case passait par {@code GraphHopper.route()} : chaque point etait rattache au reseau ~2N fois
+     * (20 400 recherches spatiales pour 100 visites au lieu de 101) et un graphe de requete etait reconstruit par
+     * case. Ici : un rattachement par point ({@code LocationIndex.findClosest}, meme filtre que le routage), UN
+     * {@link QueryGraph} commun a toutes les cases (lu en parallele, jamais modifie), puis un algorithme
+     * point-a-point par case (CH si active, Dijkstra bidirectionnel sinon). Les valeurs sont celles de
+     * {@link #travel} (meme profil, memes rattachements) a la seconde pres : une arete portant plusieurs
+     * rattachements est decoupee en plus d'aretes virtuelles que dans un calcul isole, et leurs millisecondes
+     * s'arrondissent autrement (mesure sur l'Andorre : quelques cases sur 90 000).</p>
+     *
+     * @param pool executeur des lignes (dedie et borne : le pool commun est partage avec tout le processus)
+     * @throws NoRouteException un point n'a aucune route a proximite, ou deux points ne sont relies par aucune route
+     */
+    public MatrixService.Matrix matrix(List<double[]> points, ForkJoinPool pool) {
+        return withGraph(g -> {
+            GraphHopper gh = g.hopper();
+            int n = points.size();
+            List<Snap> snaps = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                double[] p = points.get(i);
+                // Meme refus que GraphHopper.route() (PointOutOfBoundsException) pour un point hors de l'emprise.
+                if (!gh.getBaseGraph().getBounds().contains(p[0], p[1])) {
+                    throw new NoRouteException("Aucun itineraire possible : point " + i + " (" + p[0] + ", " + p[1]
+                            + ") hors de la zone couverte.");
+                }
+                Snap snap = gh.getLocationIndex().findClosest(p[0], p[1], g.snapFilter());
+                if (snap == null || !snap.isValid()) {
+                    throw new NoRouteException("Aucun itineraire possible : point " + i + " (" + p[0] + ", " + p[1]
+                            + ") sans route a proximite.");
+                }
+                snaps.add(snap);
+            }
+            // Cree les noeuds virtuels des rattachements : apres cet appel, getClosestNode() designe ces noeuds.
+            QueryGraph queryGraph = QueryGraph.create(gh.getBaseGraph(), snaps);
+            int[] nodes = snaps.stream().mapToInt(Snap::getClosestNode).toArray();
+            Supplier<RoutingAlgorithm> algorithms = algorithmFactory(gh, queryGraph);
+
+            long[][] durations = new long[n][n];
+            double[][] distances = new double[n][n];
+            Runnable rows = () -> IntStream.range(0, n).parallel().forEach(i -> {
+                for (int j = 0; j < n; j++) {
+                    if (i == j || nodes[i] == nodes[j]) {
+                        continue;
+                    }
+                    // Un algorithme GraphHopper ne sert qu'a un seul calcul.
+                    com.graphhopper.routing.Path path = algorithms.get().calcPath(nodes[i], nodes[j]);
+                    if (!path.isFound()) {
+                        throw new NoRouteException("Aucun itineraire possible entre le point " + i
+                                + " et le point " + j + ".");
+                    }
+                    durations[i][j] = path.getTime() / 1000L;
+                    distances[i][j] = path.getDistance();
+                }
+            });
+            try {
+                pool.submit(rows).get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RoutingException("Calcul de matrice interrompu");
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                throw new RoutingException("Calcul de matrice impossible : " + Errors.describe(e.getCause()));
+            }
+            return new MatrixService.Matrix(durations, distances);
+        });
+    }
+
+    /** Fabrique d'algorithmes point-a-point sur le graphe de requete : CH si prepare, sinon Dijkstra bidirectionnel. */
+    private Supplier<RoutingAlgorithm> algorithmFactory(GraphHopper gh, QueryGraph queryGraph) {
+        RoutingCHGraph ch = useCh ? gh.getCHGraphs().get(profile) : null;
+        if (ch != null) {
+            CHRoutingAlgorithmFactory factory = new CHRoutingAlgorithmFactory(ch, queryGraph);
+            return () -> factory.createAlgo(new PMap());
+        }
+        Weighting weighting = queryGraph.wrapWeighting(gh.createWeighting(gh.getProfile(profile), new PMap()));
+        AlgorithmOptions options = new AlgorithmOptions()
+                .setAlgorithm(Parameters.Algorithms.DIJKSTRA_BI)
+                .setTraversalMode(TraversalMode.NODE_BASED);
+        RoutingAlgorithmFactorySimple factory = new RoutingAlgorithmFactorySimple();
+        return () -> factory.createAlgo(queryGraph, weighting, options);
+    }
+
     private ResponsePath bestPath(double fromLat, double fromLon, double toLat, double toLon, boolean withPoints) {
         return withGraph(g -> {
             GHRequest req = new GHRequest(fromLat, fromLon, toLat, toLon).setProfile(profile);
@@ -316,7 +413,7 @@ public class RoutingEngine {
     }
 
     @PreDestroy
-    void close() {
+    public void close() {
         synchronized (lock) {
             LoadedGraph graph = current;
             current = null;

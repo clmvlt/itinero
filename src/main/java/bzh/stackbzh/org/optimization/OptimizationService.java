@@ -5,6 +5,7 @@ import ai.timefold.solver.core.api.solver.SolverConfigOverride;
 import ai.timefold.solver.core.api.solver.SolverJob;
 import ai.timefold.solver.core.api.solver.SolverJobBuilder;
 import ai.timefold.solver.core.api.solver.SolverManager;
+import ai.timefold.solver.core.config.solver.termination.TerminationConfig;
 import bzh.stackbzh.org.notification.DiscordNotifier;
 import bzh.stackbzh.org.optimization.domain.Location;
 import bzh.stackbzh.org.optimization.domain.StopType;
@@ -69,6 +70,9 @@ import java.util.stream.IntStream;
 public class OptimizationService {
 
     private static final Logger log = LoggerFactory.getLogger(OptimizationService.class);
+
+    /** Plancher de l'arret anticipe d'un job a budget surcharge (cf. {@link #unimprovedLimit}). */
+    static final long MIN_UNIMPROVED_SECONDS = 2;
     private static final int UNLIMITED_CAPACITY = Integer.MAX_VALUE / 2;
 
     private final MatrixService matrixService;
@@ -382,7 +386,10 @@ public class OptimizationService {
         return new Prepared(depot, visits, dtoById, skipped, departureTime, maxWaiting);
     }
 
-    /** Calcule la matrice des temps (depot + visites), l'injecte dans les locations et cree les vehicules. */
+    /**
+     * Calcule les matrices des temps et des distances (depot + visites), les partage entre les locations (lecture
+     * par indice dans le solveur) et cree les vehicules.
+     */
     private VehicleRoutePlan buildProblem(Prepared p, int vehicleCount, Integer vehicleCapacity, boolean balance) {
         List<Location> locations = new ArrayList<>();
         locations.add(p.depot());
@@ -392,13 +399,9 @@ public class OptimizationService {
         List<double[]> coords = locations.stream()
                 .map(l -> new double[]{l.getLat(), l.getLon()})
                 .toList();
-        long[][] matrix = matrixService.timeMatrixSeconds(coords);
+        MatrixService.Matrix matrix = matrixService.matrix(coords);
         for (int i = 0; i < locations.size(); i++) {
-            Map<String, Long> times = new HashMap<>();
-            for (int j = 0; j < locations.size(); j++) {
-                times.put(locations.get(j).getId(), matrix[i][j]);
-            }
-            locations.get(i).setDrivingTimeSeconds(times);
+            locations.get(i).setTravelMatrix(i, matrix.durations(), matrix.distances());
         }
 
         int capacity = vehicleCapacity != null ? vehicleCapacity : UNLIMITED_CAPACITY;
@@ -491,7 +494,9 @@ public class OptimizationService {
                 .withProblem(problem);
         if (spentLimit != null) {
             builder.withConfigOverride(new SolverConfigOverride()
-                    .withTerminationSpentLimit(spentLimit));
+                    .withTerminationConfig(new TerminationConfig()
+                            .withSpentLimit(spentLimit)
+                            .withUnimprovedSpentLimit(unimprovedLimit(spentLimit))));
         }
         Timer.Sample sample = Timer.start();
         SolverJob<VehicleRoutePlan> job = builder.run();
@@ -509,6 +514,19 @@ public class OptimizationService {
                     spentLimit == null ? "global" : "override"));
             Metrics.summary("itinero.optimization.visits").record(problem.getVisits().size());
         }
+    }
+
+    /**
+     * Arret anticipe d'un job a budget surcharge : sans amelioration pendant 20 % du budget (au moins
+     * {@value #MIN_UNIMPROVED_SECONDS} s), le solveur s'arrete. Un {@code /dispatch} de 5 points convergeait en
+     * quelques millisecondes puis tournait a vide jusqu'au bout de ses 10 s ; un gros probleme, qui s'ameliore sans
+     * cesse, n'est pas concerne.
+     */
+    static Duration unimprovedLimit(Duration spentLimit) {
+        Duration fraction = spentLimit.dividedBy(5);
+        Duration floor = Duration.ofSeconds(MIN_UNIMPROVED_SECONDS);
+        Duration limit = fraction.compareTo(floor) < 0 ? floor : fraction;
+        return limit.compareTo(spentLimit) > 0 ? spentLimit : limit;
     }
 
     private Routes buildRoutes(VehicleRoutePlan solution, Prepared p, GeometryFormat geometryFormat) {
@@ -541,7 +559,7 @@ public class OptimizationService {
     private OptimizeResponse.RouteDto buildRoute(Vehicle vehicle, Prepared p, GeometryFormat geometryFormat) {
         LocalDateTime departureTime = p.departureTime();
         List<Visit> visits = vehicle.getVisits();
-        RoutingEngine.Leg[] rawLegs = routeVehicleLegs(visits, p.depot());
+        RoutingEngine.Leg[] rawLegs = routeVehicleLegs(visits, p.depot(), geometryFormat);
 
         List<OptimizeResponse.StopDto> stops = new ArrayList<>();
         List<double[]> geometry = new ArrayList<>();
@@ -632,8 +650,12 @@ public class OptimizationService {
         return violations;
     }
 
-    /** Segments depot -> arrets -> depot, routes en parallele. */
-    private RoutingEngine.Leg[] routeVehicleLegs(List<Visit> visits, Location depot) {
+    /**
+     * Segments depot -> arrets -> depot. Sans geometrie demandee ({@code NONE}), aucun nouveau routage : durees et
+     * distances sont lues dans la matrice deja calculee (memes valeurs). Sinon chaque segment est route une fois,
+     * en parallele, pour sa trace.
+     */
+    private RoutingEngine.Leg[] routeVehicleLegs(List<Visit> visits, Location depot, GeometryFormat geometryFormat) {
         if (visits.isEmpty()) {
             return new RoutingEngine.Leg[0];
         }
@@ -643,6 +665,16 @@ public class OptimizationService {
         path.add(depot);
 
         RoutingEngine.Leg[] legs = new RoutingEngine.Leg[path.size() - 1];
+        if (geometryFormat == GeometryFormat.NONE) {
+            for (int k = 0; k < legs.length; k++) {
+                Location from = path.get(k);
+                Location to = path.get(k + 1);
+                double distance = from.getDistanceMetersTo(to);
+                legs[k] = new RoutingEngine.Leg(Double.isNaN(distance) ? 0 : distance, from.getDrivingTimeTo(to),
+                        new double[0][]);
+            }
+            return legs;
+        }
         IntStream.range(0, legs.length).parallel().forEach(k -> {
             Location from = path.get(k);
             Location to = path.get(k + 1);

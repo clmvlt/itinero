@@ -84,6 +84,12 @@ final class GeoQuery {
             if (GeoText.isStopWord(word) && !(last && raw.size() == 1)) {
                 continue;
             }
+            boolean inNumber = numberRange != null && i >= numberRange[0] && i < numberRange[1];
+            if (last && raw.size() > 1 && !inNumber && word.length() == 1 && !Character.isDigit(word.charAt(0))) {
+                // Une seule lettre en cours de frappe apres d'autres mots ("rue du bocage r") : son prefixe
+                // couvrirait des centaines de milliers de termes pour un apport nul. Elle compte des la 2e lettre.
+                continue;
+            }
             Token token = new Token(GeoText.canonical(word), last ? word : null);
             all.add(token);
             if (numberRange == null || i < numberRange[0] || i >= numberRange[1]) {

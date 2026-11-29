@@ -97,7 +97,7 @@ public class RoutingController {
                     `distanceMeters[i][j]` = distance du meme itineraire (asymetriques possibles a cause des sens \
                     uniques ; la diagonale vaut 0). Les distances viennent du meme calcul : aucun cout supplementaire.
                     Utilise en amont d'une optimisation. Cout : N*N routages (rapide grace aux Contraction Hierarchies). \
-                    Le nombre de points est plafonne par `app.routing.max-matrix-points` (defaut 1000). \
+                    Le nombre de points est plafonne par `app.routing.max-matrix-points` (defaut 300) : au-dela, 400. \n                    Chaque point est rattache UNE fois au reseau, puis les N x N trajets sont calcules en parallele. \
                     Au plus `app.routing.max-concurrent-matrices` (defaut 4) matrices sont calculees en meme temps : \
                     au-dela, **429** immediat avec un en-tete `Retry-After` (secondes) — reessayer plus tard.""")
     @ApiResponses({
