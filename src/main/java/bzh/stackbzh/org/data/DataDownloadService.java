@@ -75,9 +75,18 @@ public class DataDownloadService {
     private static final long MIN_PROGRESS_BYTES = 1024 * 1024;
     /** Codes 4xx qui valent la peine d'etre reessayes (les autres sont definitifs). */
     private static final Set<Integer> RETRYABLE_CLIENT_ERRORS = Set.of(408, 423, 425, 429);
+    /** Codes de redirection suivis par {@link #send(HttpRequest, HttpResponse.BodyHandler)}. */
+    private static final Set<Integer> REDIRECT_CODES = Set.of(301, 302, 303, 307, 308);
+    /** Geofabrik en enchaine deux (alias deplace puis fichier date) : 5 laisse de la marge sans tourner en boucle. */
+    static final int MAX_REDIRECTS = 5;
 
+    /**
+     * Redirections suivies a la main ({@link #send(HttpRequest, HttpResponse.BodyHandler)}) : depuis decembre 2026,
+     * Geofabrik redirige {@code https://} vers des {@code Location: http://...} (301 de l'ancien alias, 307 vers le
+     * fichier date), que {@link HttpClient.Redirect#NORMAL} refuse de suivre. Le client renvoyait alors le 301 tel quel.
+     */
     private final HttpClient httpClient = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NORMAL)
+            .followRedirects(HttpClient.Redirect.NEVER)
             .connectTimeout(Duration.ofSeconds(30))
             .build();
 
@@ -135,7 +144,8 @@ public class DataDownloadService {
     }
 
     /**
-     * Interroge le serveur (HEAD, redirections suivies) sans telecharger : date de publication, ETag, taille.
+     * Interroge le serveur (HEAD, redirections suivies, cf. {@link #send}) sans telecharger : date de publication,
+     * ETag, taille.
      * Reessaye brievement : une coupure passagere ne doit pas faire passer un jeu de donnees pour
      * « verification impossible » jusqu'a la semaine suivante.
      */
@@ -167,7 +177,7 @@ public class DataDownloadService {
                     .timeout(Duration.ofSeconds(30))
                     .method("HEAD", HttpRequest.BodyPublishers.noBody())
                     .build();
-            HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+            HttpResponse<Void> response = send(request, HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() != 200) {
                 throw new DataDownloadException("Statut HTTP inattendu " + response.statusCode() + " pour HEAD " + url,
                         isFatalStatus(response.statusCode()));
@@ -286,8 +296,7 @@ public class DataDownloadService {
             builder.header("Range", "bytes=" + transfer.received + "-").header("If-Range", transfer.validator);
         }
 
-        HttpResponse<InputStream> response = httpClient.send(builder.build(),
-                HttpResponse.BodyHandlers.ofInputStream());
+        HttpResponse<InputStream> response = send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
         int code = response.statusCode();
         if (code == 416) {
             // Plage refusee (fichier local deja plus gros que la source) : on repart de zero.
@@ -365,6 +374,65 @@ public class DataDownloadService {
                     + DataUpdateReport.formatBytes(remaining + FREE_SPACE_MARGIN_BYTES) + " necessaires ("
                     + DataUpdateReport.formatBytes(remaining) + " a telecharger + marge)", true);
         }
+    }
+
+    /**
+     * Envoie {@code request} en suivant les redirections (au plus {@link #MAX_REDIRECTS}). Chaque saut reprend la
+     * requete d'origine a l'identique (methode, {@code Range}/{@code If-Range}, timeout, version HTTP) : seule l'URL
+     * change. Le corps d'une reponse de redirection est ignore. {@code response.uri()} est l'URL finale.
+     *
+     * @throws DataDownloadException (definitive) sur redirection sans {@code Location}, {@code Location} invalide ou
+     *                               boucle de redirections
+     */
+    private <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+            throws IOException, InterruptedException {
+        HttpResponse.BodyHandler<T> skipRedirectBodies = info -> REDIRECT_CODES.contains(info.statusCode())
+                ? HttpResponse.BodySubscribers.<T>replacing(null)
+                : handler.apply(info);
+        HttpRequest current = request;
+        for (int hops = 0; ; hops++) {
+            HttpResponse<T> response = httpClient.send(current, skipRedirectBodies);
+            int code = response.statusCode();
+            if (!REDIRECT_CODES.contains(code)) {
+                return response;
+            }
+            URI from = current.uri();
+            if (hops >= MAX_REDIRECTS) {
+                throw new DataDownloadException("Trop de redirections (plus de " + MAX_REDIRECTS + ") depuis "
+                        + request.uri() + ", derniere vers " + from, true);
+            }
+            String location = response.headers().firstValue("Location").orElseThrow(() -> new DataDownloadException(
+                    "Redirection " + code + " sans en-tete Location pour " + from, true));
+            URI next = redirectTarget(from, location);
+            log.debug("Redirection {} : {} -> {}", code, from, next);
+            current = HttpRequest.newBuilder(current, (name, value) -> true).uri(next).build();
+        }
+    }
+
+    /**
+     * Cible d'une redirection : {@code location} resolue par rapport a {@code current} (elle peut etre relative).
+     * Une redirection de {@code https://} vers {@code http://} est <b>remontee en {@code https://}</b> (meme hote et
+     * chemin, port 80 explicite retire) : on ne degrade jamais le transport d'un fichier de 5 Go, et Geofabrik sert
+     * le meme fichier dans les deux schemas.
+     */
+    static URI redirectTarget(URI current, String location) {
+        URI next;
+        try {
+            next = current.resolve(location.trim());
+        } catch (IllegalArgumentException e) {
+            throw new DataDownloadException("Redirection invalide depuis " + current + " (Location: " + location + ") : "
+                    + Errors.describe(e), e, true);
+        }
+        if ("https".equalsIgnoreCase(current.getScheme()) && "http".equalsIgnoreCase(next.getScheme())) {
+            String authority = next.getRawAuthority();
+            if (authority != null && authority.endsWith(":80")) {
+                authority = authority.substring(0, authority.length() - 3);
+            }
+            next = URI.create("https://" + authority
+                    + (next.getRawPath() != null ? next.getRawPath() : "")
+                    + (next.getRawQuery() != null ? "?" + next.getRawQuery() : ""));
+        }
+        return next;
     }
 
     /** 4xx = requete definitivement mauvaise (sauf temporisations et quotas) ; 5xx = serveur, reessayable. */

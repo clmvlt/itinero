@@ -7,7 +7,7 @@ Tout est local : **aucune API externe n'est appelée à l'exécution.**
 
 Pour le routing et le calcul de matrices (GraphHopper), et les points d'intérêt de la recherche (Lucene).
 
-- Télécharger : https://download.geofabrik.de/europe/france.html
+- Télécharger : https://download.geofabrik.de/europe/france/
 - Fichier : `france-latest.osm.pbf` (~4 Go)
 - Déposer ici : `data/france-latest.osm.pbf`
 

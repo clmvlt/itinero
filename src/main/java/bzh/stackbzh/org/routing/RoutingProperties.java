@@ -26,7 +26,7 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties("app.routing")
 public record RoutingProperties(
         @DefaultValue("data/france-latest.osm.pbf") @NotBlank String osmFile,
-        @DefaultValue("https://download.geofabrik.de/europe/france-latest.osm.pbf") String osmUrl,
+        @DefaultValue("https://download.geofabrik.de/europe/france/france-latest.osm.pbf") String osmUrl,
         @DefaultValue("data/graph-cache") @NotBlank String graphCache,
         @DefaultValue("car") @NotBlank String profile,
         @DefaultValue("true") boolean useCh,

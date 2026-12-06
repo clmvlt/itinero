@@ -15,6 +15,7 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -220,6 +221,86 @@ class DataDownloadRetryTest {
         assertTrue(!PUBLISHED.equals(DataFiles.localVersion(result.target())));
     }
 
+    /**
+     * Schema de Geofabrik depuis decembre 2026 : l'ancien alias repond 301 vers le nouveau chemin, qui repond 307 vers
+     * le fichier date. Avant, le client renvoyait « Statut HTTP inattendu 301 pour HEAD » (la cible etait en http://).
+     */
+    private static void geofabrikLike(Request request, OutputStream out, Responder file) throws IOException {
+        String path = request.line().split(" ")[1];
+        switch (path) {
+            case "/europe/france-latest.osm.pbf" -> redirect(out, 301, "/europe/france/france-latest.osm.pbf");
+            case "/europe/france/france-latest.osm.pbf" -> redirect(out, 307, "france-261205.osm.pbf");
+            case "/europe/france/france-261205.osm.pbf" -> file.respond(request, out, 0);
+            default -> out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .getBytes(StandardCharsets.US_ASCII));
+        }
+    }
+
+    private static void redirect(OutputStream out, int code, String location) throws IOException {
+        String body = "<a href=\"" + location + "\">moved</a>";
+        out.write(("HTTP/1.1 " + code + " Redirect\r\nLocation: " + location + "\r\nContent-Length: " + body.length()
+                + "\r\nConnection: close\r\n\r\n" + body).getBytes(StandardCharsets.US_ASCII));
+    }
+
+    @Test
+    void laVerificationSuitLesRedirectionsJusquAuFichierDate() throws IOException {
+        server = new FakeServer((request, out, attempt) -> geofabrikLike(request, out,
+                (r, o, a) -> sendFile(r, o, V1, "\"v1\"", r.line().startsWith("HEAD") ? 0 : -1)));
+
+        DataDownloadService.RemoteInfo info = service().head(server.url("/europe/france-latest.osm.pbf"));
+
+        assertEquals("france-261205.osm.pbf", info.resolvedFileName());
+        assertEquals(PUBLISHED, info.lastModified());
+        assertEquals("\"v1\"", info.etag());
+        assertEquals(SIZE, info.contentLength());
+        assertEquals(3, server.requests(), "301 puis 307 puis le fichier, sans nouvelle tentative");
+    }
+
+    @Test
+    void uneRepriseApresRedirectionGardeSesEnTetesRangeEtIfRange() throws IOException {
+        AtomicInteger fileRequests = new AtomicInteger();
+        server = new FakeServer((request, out, attempt) -> geofabrikLike(request, out,
+                (r, o, a) -> sendFile(r, o, V1, "\"v1\"", fileRequests.incrementAndGet() == 1 ? SIZE / 2 : -1)));
+
+        DownloadResult result = service().download(server.url("/europe/france/france-latest.osm.pbf"),
+                dir.resolve("france-latest.osm.pbf"));
+
+        assertArrayEquals(V1, Files.readAllBytes(result.target()));
+        assertEquals(2, fileRequests.get(), "la coupure est reprise apres une nouvelle redirection");
+        assertEquals("bytes=" + (SIZE / 2) + "-", server.lastRange(), "Range doit survivre a la redirection");
+        assertEquals("\"v1\"", server.lastIfRange(), "If-Range doit survivre a la redirection");
+    }
+
+    @Test
+    void uneBoucleDeRedirectionsEchoueSansReessayer() throws IOException {
+        server = new FakeServer((request, out, attempt) -> redirect(out, 302, "/file.bin"));
+
+        DataDownloadException error = assertThrows(DataDownloadException.class, () -> service().head(server.url()));
+
+        assertTrue(error.isFatal());
+        assertTrue(error.getMessage().contains("Trop de redirections"), error.getMessage());
+        assertEquals(DataDownloadService.MAX_REDIRECTS + 1, server.requests(), "une seule serie de sauts, pas trois");
+    }
+
+    @Test
+    void uneRedirectionHttpsVersHttpEstRemonteeEnHttps() {
+        URI https = URI.create("https://download.geofabrik.de/europe/france-latest.osm.pbf");
+
+        assertEquals(URI.create("https://download.geofabrik.de/europe/france/france-latest.osm.pbf"),
+                DataDownloadService.redirectTarget(https,
+                        "http://download.geofabrik.de/europe/france/france-latest.osm.pbf"));
+        assertEquals(URI.create("https://mirror.example/a%20b.pbf?x=1"),
+                DataDownloadService.redirectTarget(https, "http://mirror.example:80/a%20b.pbf?x=1"),
+                "port 80 retire, encodage et parametres conserves");
+        assertEquals(URI.create("https://download.geofabrik.de/europe/france-261205.osm.pbf"),
+                DataDownloadService.redirectTarget(https, "france-261205.osm.pbf"), "Location relative");
+        assertEquals(URI.create("http://127.0.0.1:8080/b"),
+                DataDownloadService.redirectTarget(URI.create("http://127.0.0.1:8080/a"), "/b"),
+                "une URL http d'origine reste en http");
+        assertTrue(assertThrows(DataDownloadException.class,
+                () -> DataDownloadService.redirectTarget(https, "http://bad host/")).isFatal());
+    }
+
     private static void sleepQuietly(long millis) {
         try {
             Thread.sleep(millis);
@@ -359,7 +440,11 @@ class DataDownloadRetryTest {
         }
 
         private String url() {
-            return "http://" + socket.getInetAddress().getHostAddress() + ":" + socket.getLocalPort() + "/file.bin";
+            return url("/file.bin");
+        }
+
+        private String url(String path) {
+            return "http://" + socket.getInetAddress().getHostAddress() + ":" + socket.getLocalPort() + path;
         }
 
         private int requests() {
